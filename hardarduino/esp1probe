@@ -1,0 +1,135 @@
+#include <ArduinoJson.h>
+#include <BLE2902.h>
+#include <BLEDevice.h>
+#include <BLEServer.h>
+#include <BLEUtils.h>
+#include <DallasTemperature.h>
+#include <OneWire.h>
+
+
+#define ONE_WIRE_BUS 4 // D4  (j17)
+#define LDR_PIN 19     // D19 (j12) - Digital DO input (1 = bright, 0 = dark)
+#define LED_PIN 2      // Onboard blue LED
+
+// Set to true if pinching the bare air probe warms Probe 1 instead of Probe 0
+#define SWAP_PROBES false
+
+#define SERVICE_UUID "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
+#define CHAR_UUID_TELEMETRY "beb5483e-36e1-4688-b7f5-ea07361b26a8"
+
+OneWire oneWire(ONE_WIRE_BUS);
+DallasTemperature sensors(&oneWire);
+DeviceAddress addr0, addr1;
+bool twoProbesFound = false;
+
+BLEServer *pServer = nullptr;
+BLECharacteristic *pTelemetryChar = nullptr;
+bool deviceConnected = false;
+bool oldDeviceConnected = false;
+
+uint32_t packetSeq = 0;
+unsigned long lastSampleMs = 0;
+const unsigned long SAMPLE_INTERVAL_MS = 2000;
+
+class ServerCallbacks : public BLEServerCallbacks {
+  void onConnect(BLEServer *pServer) override {
+    deviceConnected = true;
+    Serial.println("[BLE] Gateway Node 2 connected.");
+  }
+  void onDisconnect(BLEServer *pServer) override {
+    deviceConnected = false;
+    Serial.println("[BLE] Gateway disconnected; advertising resumed.");
+  }
+};
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(LED_PIN, OUTPUT);
+  pinMode(LDR_PIN, INPUT);
+
+  sensors.begin();
+  int count = sensors.getDeviceCount();
+  if (count >= 2 && sensors.getAddress(addr0, 0) &&
+      sensors.getAddress(addr1, 1)) {
+    twoProbesFound = true;
+    sensors.setResolution(addr0, 12);
+    sensors.setResolution(addr1, 12);
+  } else {
+    sensors.setResolution(12);
+  }
+
+  BLEDevice::init("TX-BPH-02-CARGO");
+  BLEDevice::setPower(ESP_PWR_LVL_P9);
+
+  pServer = BLEDevice::createServer();
+  pServer->setCallbacks(new ServerCallbacks());
+
+  BLEService *pService = pServer->createService(SERVICE_UUID);
+  pTelemetryChar = pService->createCharacteristic(
+      CHAR_UUID_TELEMETRY,
+      BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
+  pTelemetryChar->addDescriptor(new BLE2902());
+  pService->start();
+
+  BLEAdvertising *pAdv = BLEDevice::getAdvertising();
+  pAdv->addServiceUUID(SERVICE_UUID);
+  pAdv->setScanResponse(true);
+  pAdv->setMinPreferred(0x06);
+  BLEDevice::startAdvertising();
+  Serial.println("[NODE 1 READY] Advertising TX-BPH-02-CARGO...");
+}
+
+void loop() {
+  if (!deviceConnected && oldDeviceConnected) {
+    delay(300);
+    pServer->startAdvertising();
+    oldDeviceConnected = deviceConnected;
+  }
+  if (deviceConnected && !oldDeviceConnected) {
+    oldDeviceConnected = deviceConnected;
+  }
+
+  unsigned long now = millis();
+  if (now - lastSampleMs >= SAMPLE_INTERVAL_MS) {
+    lastSampleMs = now;
+    packetSeq++;
+
+    sensors.requestTemperatures();
+    float t0 =
+        twoProbesFound ? sensors.getTempC(addr0) : sensors.getTempCByIndex(0);
+    float t1 = twoProbesFound ? sensors.getTempC(addr1) : t0;
+
+    float airTempC = SWAP_PROBES ? t1 : t0;
+    float coreTempC = SWAP_PROBES ? t0 : t1;
+
+    if (airTempC < -55.0f && coreTempC > -55.0f)
+      airTempC = coreTempC;
+    if (coreTempC < -55.0f && airTempC > -55.0f)
+      coreTempC = airTempC;
+
+    // HW-072 DO outputs HIGH (1) in bright light, LOW (0) when dark
+    int ldrRaw = digitalRead(LDR_PIN);
+    bool lidLightDetected = (ldrRaw == HIGH);
+
+    JsonDocument doc;
+    doc["seq"] = packetSeq;
+    doc["air"] = round(airTempC * 100.0f) / 100.0f;
+    doc["core"] = round(coreTempC * 100.0f) / 100.0f;
+    doc["ldr"] = ldrRaw;
+    doc["lite"] = lidLightDetected ? 1 : 0;
+
+    char payload[180];
+    size_t len = serializeJson(doc, payload, sizeof(payload));
+
+    Serial.printf(
+        "[SEQ %lu] Air:%.2fC | Core:%.2fC | LDR:%d (Bright:%d) | BLE:%s\n",
+        packetSeq, airTempC, coreTempC, ldrRaw, lidLightDetected,
+        deviceConnected ? "CONN" : "ADV");
+
+    if (deviceConnected) {
+      pTelemetryChar->setValue((uint8_t *)payload, len);
+      pTelemetryChar->notify();
+      digitalWrite(LED_PIN, !digitalRead(LED_PIN));
+    }
+  }
+}

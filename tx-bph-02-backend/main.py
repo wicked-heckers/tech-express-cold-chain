@@ -57,6 +57,7 @@ ml_predictor = FrozenResidualPredictor()
 aci_engine = MondrianACI()
 redis_store = RedisStore()
 demo_ambient_override_c: float | None = None
+bench_demo_mode: bool = True
 
 
 class ConnectionManager:
@@ -217,6 +218,114 @@ class TelemetryPacket(BaseModel):
     @classmethod
     def _validate_drug_name(cls, v: str) -> str:
         return get_molecule_profile(v).name
+
+
+class Node2TelemetryPacket(BaseModel):
+    """Flexible Node 2 / ESP32 gateway telemetry payload normalized to TelemetryPacket."""
+
+    batch_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
+    device_id: str | None = Field(default=None, max_length=64)
+    seq: int | None = Field(default=None, ge=0)
+    timestamp: str | None = Field(default=None, max_length=64)
+    timestamp_ms: int | None = Field(default=None, ge=0)
+
+    air_temp: float | None = Field(default=None, gt=-200.0, le=120.0, allow_inf_nan=False)
+    air_temp_c: float | None = Field(default=None, gt=-200.0, le=120.0, allow_inf_nan=False)
+    core_temp: float | None = Field(default=None, gt=-200.0, le=120.0, allow_inf_nan=False)
+    core_temp_c: float | None = Field(default=None, gt=-200.0, le=120.0, allow_inf_nan=False)
+
+    fan_amps: float | None = Field(default=None, ge=0.0, le=100.0, allow_inf_nan=False)
+    compressor_current_a: float | None = Field(default=None, ge=0.0, le=100.0, allow_inf_nan=False)
+    compressor_on: bool | None = None
+
+    reed_closed: int | None = Field(default=None, ge=0, le=1)
+    door_open: int | None = Field(default=None, ge=0, le=1)
+
+    lite_open: int | None = Field(default=None, ge=0, le=1)
+    lite: int | None = Field(default=None, ge=0, le=1)
+    light_exposed: int | None = Field(default=None, ge=0, le=1)
+    ldr_raw: int | None = Field(default=None, ge=0, le=1)
+
+    lat: float = Field(default=20.4625, ge=-90.0, le=90.0, allow_inf_nan=False)
+    lon: float = Field(default=85.8830, ge=-180.0, le=180.0, allow_inf_nan=False)
+
+    is_offline_sync: bool | None = None
+    offline_buffered: bool | None = None
+
+    drug_name: str | None = Field(default=None, max_length=64)
+    drug_type: str | None = Field(default=None, max_length=64)
+    packaging_tier: Literal["EPS_GEL", "VIP_PCM", "ACTIVE_REEFER"] = "ACTIVE_REEFER"
+    ambient_temp_c: float | None = Field(default=None, gt=-80.0, le=80.0, allow_inf_nan=False)
+    solar_w_m2: float | None = Field(default=None, ge=0.0, le=2000.0, allow_inf_nan=False)
+
+
+def _normalize_node2_packet(pkt: Node2TelemetryPacket) -> TelemetryPacket:
+    """Convert Node 2 gateway payload fields into canonical TelemetryPacket."""
+    air = pkt.air_temp if pkt.air_temp is not None else pkt.air_temp_c
+    core = pkt.core_temp if pkt.core_temp is not None else pkt.core_temp_c
+    if air is None or core is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Both air_temp (or air_temp_c) and core_temp (or core_temp_c) are required.",
+        )
+
+    if pkt.fan_amps is not None:
+        fan = pkt.fan_amps
+    elif pkt.compressor_current_a is not None:
+        fan = pkt.compressor_current_a
+    elif pkt.compressor_on is not None:
+        fan = 0.30 if pkt.compressor_on else 0.0
+    else:
+        fan = 0.0
+
+    if pkt.door_open is not None:
+        door = pkt.door_open
+    elif pkt.reed_closed is not None:
+        door = 1 if pkt.reed_closed == 0 else 0
+    else:
+        door = 0
+
+    if pkt.light_exposed is not None:
+        light = pkt.light_exposed
+    elif pkt.lite_open is not None:
+        light = int(pkt.lite_open)
+    elif pkt.lite is not None:
+        light = int(pkt.lite)
+    elif pkt.ldr_raw is not None:
+        light = int(pkt.ldr_raw)
+    else:
+        light = 0
+
+    if pkt.timestamp:
+        ts_str = pkt.timestamp
+    elif pkt.timestamp_ms is not None:
+        ts_str = datetime.fromtimestamp(pkt.timestamp_ms / 1000.0, tz=timezone.utc).isoformat()
+    else:
+        ts_str = datetime.now(timezone.utc).isoformat()
+
+    offline = (
+        pkt.is_offline_sync
+        if pkt.is_offline_sync is not None
+        else (pkt.offline_buffered if pkt.offline_buffered is not None else False)
+    )
+    drug = pkt.drug_name or pkt.drug_type or "Trastuzumab"
+
+    return TelemetryPacket(
+        batch_id=pkt.batch_id,
+        timestamp=ts_str,
+        air_temp=air,
+        core_temp=core,
+        fan_amps=fan,
+        door_open=door,
+        light_exposed=light,
+        lat=pkt.lat,
+        lon=pkt.lon,
+        is_offline_sync=offline,
+        drug_name=drug,
+        packaging_tier=pkt.packaging_tier,
+        ambient_temp_c=pkt.ambient_temp_c,
+        solar_w_m2=pkt.solar_w_m2,
+    )
 
 
 class QPSignoffRequest(BaseModel):
@@ -428,6 +537,8 @@ def _process_packet_sync(
             dt_hours=dt_hours,
             default_moving=True,
         )
+        if bench_demo_mode and not vehicle_moving:
+            vehicle_moving = True
 
         # Stage 2: Frozen LightGBM residual predictor
         ml_res = ml_predictor.predict(
@@ -554,6 +665,9 @@ def _process_packet_sync(
             "aci_alpha_t": aci_res.alpha_t,
             "aci_margin_hours": aci_res.quantile_margin_hours,
             "shap_reason": ml_res.shap_reason,
+            "rta_minutes": phys_res.rta_minutes,
+            "urgency_level": phys_res.urgency_level,
+            "projected_trajectory": list(phys_res.projected_trajectory),
         },
     }
 
@@ -630,6 +744,31 @@ async def ingest_telemetry(packet: TelemetryPacket) -> dict[str, Any]:
     return result
 
 
+def _attach_actuator_flags(result: dict[str, Any]) -> dict[str, Any]:
+    """Attach Node 2 piezo buzzer and alert_level flags to telemetry responses."""
+    status = result["batch_status"]["status"]
+    regime = result["latest_telemetry"]["regime_class"]
+    rta_min = float(result.get("pipeline_metrics", {}).get("rta_minutes", 999.0))
+    trigger_buzzer = (
+        status == "QUARANTINED"
+        or regime in {"COMPRESSOR_KILL", "LIGHT_TAMPER", "PROBE_GAMING"}
+        or rta_min < 30.0
+    )
+    return {
+        **result,
+        "trigger_buzzer": trigger_buzzer,
+        "alert_level": status,
+    }
+
+
+@app.post("/api/telemetry", dependencies=[Depends(verify_device_key)])
+async def ingest_telemetry_api(packet: Node2TelemetryPacket) -> dict[str, Any]:
+    """Node 2 /api/telemetry alias normalizing reed_closed, lite_open, and seq fields."""
+    canonical = _normalize_node2_packet(packet)
+    result = await ingest_telemetry(canonical)
+    return _attach_actuator_flags(result)
+
+
 def _process_batch_sync(sorted_packets: list[TelemetryPacket]) -> tuple[dict[str, Any], dict[str, Any]]:
     last_result: dict[str, Any] | None = None
     batch_statuses: dict[str, Any] = {}
@@ -666,6 +805,35 @@ async def ingest_telemetry_batch(packets: list[TelemetryPacket]) -> dict[str, An
         "active_alerts": last_result["active_alerts"],
         "latest_telemetry": last_result["latest_telemetry"],
     }
+
+
+@app.post("/api/telemetry/batch", dependencies=[Depends(verify_device_key)])
+async def ingest_telemetry_batch_api(packets: list[Node2TelemetryPacket]) -> dict[str, Any]:
+    """Node 2 /api/telemetry/batch alias normalizing LittleFS offline replay payloads."""
+    canonical_packets = [_normalize_node2_packet(pkt) for pkt in packets]
+    result = await ingest_telemetry_batch(canonical_packets)
+    status = result["batch_status"]["status"]
+    return {
+        **result,
+        "trigger_buzzer": status == "QUARANTINED",
+        "alert_level": status,
+    }
+
+
+class DemoModeRequest(BaseModel):
+    """Toggle stationary bench-demo mode."""
+
+    bench_demo_mode: bool
+
+
+@app.post("/api/demo/mode")
+def set_demo_mode(req: DemoModeRequest) -> dict[str, Any]:
+    """Enable or disable stationary bench-demo transit override."""
+    global bench_demo_mode
+    if not get_settings().allow_demo_endpoints:
+        raise HTTPException(status_code=403, detail="Demo endpoints are disabled in production.")
+    bench_demo_mode = req.bench_demo_mode
+    return {"bench_demo_mode": bench_demo_mode}
 
 
 async def _fetch_nh16_weather(lat: float = 20.4625, lon: float = 85.8830) -> tuple[dict[str, Any], str]:
@@ -861,6 +1029,91 @@ async def pre_dispatch_gate(
         "recommendation": recommendation,
         "aci_margin_hours": aci_res.quantile_margin_hours,
         "model_sha256": ml_res.model_sha256,
+    }
+
+
+class PreDispatchEvaluateRequest(BaseModel):
+    """Pre-dispatch CQR risk evaluation payload matching context spec."""
+
+    origin: str = Field("Kolkata", min_length=1, max_length=64)
+    destination: str = Field("Bhubaneswar", min_length=1, max_length=64)
+    ambient_temp_override: float = Field(46.0, gt=-40.0, le=65.0, allow_inf_nan=False)
+    humidity: float = Field(70.0, ge=0.0, le=100.0, allow_inf_nan=False)
+    duration_hours: float = Field(8.0, gt=0.0, le=48.0, allow_inf_nan=False)
+    insulation_grade: str = Field("EPS_STANDARD", max_length=32)
+    drug_type: str = Field("TRASTUZUMAB", max_length=64)
+    idling_factor: float = Field(0.5, ge=0.0, le=1.0, allow_inf_nan=False)
+
+
+@app.post("/api/pre-dispatch/evaluate", dependencies=[Depends(verify_qa_key)])
+def evaluate_pre_dispatch_cqr(req: PreDispatchEvaluateRequest) -> dict[str, Any]:
+    """Run Layer 1 Physics ODE + Layer 2 LightGBM P10/P50/P90 + Layer 3 Split CQR pre-dispatch guard."""
+    from physics_rta import normalize_packaging_tier, project_rta_trajectory
+
+    try:
+        profile = get_molecule_profile(req.drug_type)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    canon_tier = normalize_packaging_tier(req.insulation_grade)
+    if canon_tier not in VALID_PACKAGING_TIERS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid insulation_grade '{req.insulation_grade}'.",
+        )
+
+    fan_amps = 1.15 if canon_tier == "ACTIVE_REEFER" else 0.0
+    rta_h, rta_min, urgency, traj = project_rta_trajectory(
+        air_temp=4.5,
+        core_temp=4.0,
+        t_amb_c=req.ambient_temp_override,
+        solar_w_m2=880.0,
+        fan_amps=fan_amps,
+        door_open=0,
+        packaging_tier=canon_tier,
+        max_horizon_hours=max(req.duration_hours, 24.0),
+    )
+
+    # Interpolate baseline ODE core temp at requested duration_hours
+    target_min = req.duration_hours * 60.0
+    ode_at_arrival = traj[-1]["core_temp_c"] if traj else 4.0
+    for pt in traj:
+        if pt["t_min"] >= target_min:
+            ode_at_arrival = pt["core_temp_c"]
+            break
+
+    cqr_res = ml_predictor.predict_pre_dispatch_cqr(
+        t_amb_c=req.ambient_temp_override,
+        humidity_pct=req.humidity,
+        duration_hours=req.duration_hours,
+        idling_factor=req.idling_factor,
+        packaging_tier=canon_tier,
+        baseline_ode_core_c=ode_at_arrival,
+        spoilage_limit_c=profile.max_temp_c,
+    )
+
+    return {
+        "origin": req.origin,
+        "destination": req.destination,
+        "drug_type": profile.name,
+        "insulation_grade": req.insulation_grade,
+        "canonical_packaging_tier": canon_tier,
+        "ambient_temp_c": req.ambient_temp_override,
+        "humidity_pct": req.humidity,
+        "duration_hours": req.duration_hours,
+        "rta_hours_mean": rta_h,
+        "rta_minutes": rta_min,
+        "urgency_level": urgency,
+        "ode_baseline_c": cqr_res.ode_baseline_c,
+        "quantile_p10_c": cqr_res.p10_c,
+        "quantile_p50_c": cqr_res.p50_c,
+        "quantile_p90_c": cqr_res.p90_c,
+        "cqr_q_hat": cqr_res.cqr_q_hat,
+        "conformal_interval_c": [cqr_res.cqr_lower_c, cqr_res.cqr_upper_c],
+        "decision": cqr_res.decision,
+        "dispatch_allowed": cqr_res.decision == "DISPATCH_APPROVED",
+        "mitigations": list(cqr_res.mitigations),
+        "model_sha256": cqr_res.model_sha256,
     }
 
 

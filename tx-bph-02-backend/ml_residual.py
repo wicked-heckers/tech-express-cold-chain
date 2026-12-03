@@ -18,7 +18,9 @@ DEFAULT_HASH_PATH = BASE_DIR / "models" / "residual_lgbm_v1.sha256"
 
 PACKAGING_CODE_MAP = {
     "EPS_GEL": 0.0,
+    "EPS_STANDARD": 0.0,
     "VIP_PCM": 1.0,
+    "VIP_INSULATED": 1.0,
     "ACTIVE_REEFER": 2.0,
 }
 
@@ -31,6 +33,22 @@ class ResidualPrediction:
     delta_k_asset: float
     model_sha256: str
     shap_reason: str
+
+
+@dataclass(frozen=True)
+class PreDispatchCQRPrediction:
+    """Layer 2/3 LightGBM Quantile (P10/P50/P90) + Split CQR pre-dispatch interval."""
+
+    ode_baseline_c: float
+    p10_c: float
+    p50_c: float
+    p90_c: float
+    cqr_q_hat: float
+    cqr_lower_c: float
+    cqr_upper_c: float
+    decision: str
+    mitigations: tuple[str, ...]
+    model_sha256: str
 
 
 class FrozenResidualPredictor:
@@ -136,4 +154,63 @@ class FrozenResidualPredictor:
             delta_k_asset=aging_pred,
             model_sha256=self._verified_sha256,
             shap_reason=" + ".join(drivers),
+        )
+
+    def predict_pre_dispatch_cqr(
+        self,
+        t_amb_c: float,
+        humidity_pct: float,
+        duration_hours: float,
+        idling_factor: float,
+        packaging_tier: str,
+        baseline_ode_core_c: float,
+        spoilage_limit_c: float = 8.0,
+    ) -> PreDispatchCQRPrediction:
+        """
+        Compute LightGBM P10/P50/P90 arrival temperature predictions wrapped with
+        Split Conformal Quantile Regression (CQR) finite-sample coverage guarantee.
+        """
+        if self._artifact is None:
+            self.load_and_verify()
+
+        assert self._artifact is not None
+        pkg_code = PACKAGING_CODE_MAP.get(packaging_tier.strip().upper(), 0.0)
+        features = np.array(
+            [[t_amb_c, humidity_pct, duration_hours, idling_factor, pkg_code]],
+            dtype=float,
+        )
+
+        q10_resid = float(self._artifact["q10_model"].predict(features)[0])
+        q50_resid = float(self._artifact["q50_model"].predict(features)[0])
+        q90_resid = float(self._artifact["q90_model"].predict(features)[0])
+        cqr_q_hat = float(self._artifact["cqr_q_hat"])
+
+        # Enforce quantile monotonicity before conformal widening
+        q10_s, q50_s, q90_s = sorted((q10_resid, q50_resid, q90_resid))
+        p10_c = round(baseline_ode_core_c + q10_s, 2)
+        p50_c = round(baseline_ode_core_c + q50_s, 2)
+        p90_c = round(baseline_ode_core_c + q90_s, 2)
+        cqr_lower_c = round(p10_c - cqr_q_hat, 2)
+        cqr_upper_c = round(p90_c + cqr_q_hat, 2)
+
+        blocked = cqr_upper_c > spoilage_limit_c
+        mitigations: tuple[str, ...] = ()
+        if blocked:
+            mitigations = (
+                ("UPGRADE_TO_VIP_BOX", "SHIFT_TO_NIGHT_TRANSIT")
+                if pkg_code == 0.0
+                else ("SHIFT_TO_NIGHT_TRANSIT", "STAGE_GDP_HUB_RELAY")
+            )
+
+        return PreDispatchCQRPrediction(
+            ode_baseline_c=round(baseline_ode_core_c, 2),
+            p10_c=p10_c,
+            p50_c=p50_c,
+            p90_c=p90_c,
+            cqr_q_hat=round(cqr_q_hat, 4),
+            cqr_lower_c=cqr_lower_c,
+            cqr_upper_c=cqr_upper_c,
+            decision="DISPATCH_BLOCKED" if blocked else "DISPATCH_APPROVED",
+            mitigations=mitigations,
+            model_sha256=self._verified_sha256,
         )
