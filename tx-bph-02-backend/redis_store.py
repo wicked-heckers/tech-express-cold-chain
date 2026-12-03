@@ -1,0 +1,109 @@
+"""Redis state persistence (Mondrian ACI) and Pub/Sub WebSocket broadcaster."""
+
+from __future__ import annotations
+
+import json
+from collections import deque
+from typing import Any
+
+import redis
+import redis.asyncio as aioredis
+
+from aci_margin import MondrianACI
+from config import get_settings
+
+ACI_STATE_KEY = "txbph02:aci_state"
+WS_CHANNEL = "txbph02:ws:live"
+
+
+class RedisStore:
+    """Manages Redis persistence for ACI state and Pub/Sub for WebSocket fan-out."""
+
+    def __init__(self, redis_url: str | None = None) -> None:
+        self.redis_url = redis_url or get_settings().redis_url
+        self._sync_client: redis.Redis | None = None
+        self._async_client: aioredis.Redis | None = None
+        self.available: bool = False
+
+    def connect_sync(self) -> bool:
+        """Initialize sync Redis client; returns False if Redis is unreachable."""
+        try:
+            client = redis.Redis.from_url(
+                self.redis_url,
+                decode_responses=True,
+                socket_connect_timeout=1.0,
+                socket_timeout=1.0,
+            )
+            client.ping()
+            self._sync_client = client
+            self.available = True
+            return True
+        except Exception:
+            self._sync_client = None
+            self.available = False
+            return False
+
+    def load_aci_state(self, aci: MondrianACI) -> None:
+        """Restore MondrianACI alpha & error deques from Redis if available."""
+        if not self._sync_client and not self.connect_sync():
+            return
+        assert self._sync_client is not None
+        try:
+            raw = self._sync_client.get(ACI_STATE_KEY)
+            if not raw:
+                return
+            data = json.loads(raw)
+            for mode, alpha in data.get("alpha_by_mode", {}).items():
+                if mode in aci.alpha_by_mode:
+                    aci.alpha_by_mode[mode] = float(alpha)
+            for mode, errs in data.get("errors_by_mode", {}).items():
+                if mode in aci.errors_by_mode:
+                    aci.errors_by_mode[mode] = deque(
+                        [float(e) for e in errs],
+                        maxlen=aci.window_size,
+                    )
+        except Exception:
+            pass
+
+    def save_aci_state(self, aci: MondrianACI) -> None:
+        """Persist MondrianACI alpha & error deques to Redis."""
+        if not self._sync_client:
+            return
+        try:
+            payload = {
+                "alpha_by_mode": aci.alpha_by_mode,
+                "errors_by_mode": {k: list(v) for k, v in aci.errors_by_mode.items()},
+            }
+            self._sync_client.set(ACI_STATE_KEY, json.dumps(payload))
+        except Exception:
+            pass
+
+    async def get_async_client(self) -> aioredis.Redis | None:
+        """Return connected async Redis client or None if unreachable."""
+        if self._async_client is not None:
+            return self._async_client
+        try:
+            client = aioredis.from_url(
+                self.redis_url,
+                decode_responses=True,
+                socket_connect_timeout=1.0,
+            )
+            await client.ping()
+            self._async_client = client
+            self.available = True
+            return self._async_client
+        except Exception:
+            self._async_client = None
+            self.available = False
+            return None
+
+    async def publish_ws_event(self, message: dict[str, Any]) -> bool:
+        """Publish live telemetry/alert event to Redis Pub/Sub channel."""
+        client = await self.get_async_client()
+        if not client:
+            return False
+        try:
+            await client.publish(WS_CHANNEL, json.dumps(message))
+            return True
+        except Exception:
+            return False

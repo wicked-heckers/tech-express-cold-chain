@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Medicine Cold-Chain Safety Monitor</title>
+  <link href="https://api.mapbox.com/mapbox-gl-js/v3.7.0/mapbox-gl.css" rel="stylesheet" />
+  <script src="https://api.mapbox.com/mapbox-gl-js/v3.7.0/mapbox-gl.js"></script>
+  <style>
+    :root {
+      --bg: #0b1117;
+      --panel: #121b24;
+      --border: #243242;
+      --text: #e6edf3;
+      --muted: #8b9bb0;
+      --safe: #10b981;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 18px;
+      line-height: 1.45;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 12px;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    h1 { margin: 0; font-size: 1.25rem; letter-spacing: 0.2px; }
+    .sub { font-size: 0.82rem; color: var(--muted); margin-top: 2px; }
+    .pill {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      background: #1d2a38;
+      border: 1px solid var(--border);
+    }
+    .pill.ok { color: var(--safe); border-color: var(--safe); }
+    .pill.bad { color: var(--danger); border-color: var(--danger); }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 14px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+    }
+    .card h2 {
+      margin: 0 0 4px;
+      font-size: 0.98rem;
+      color: var(--accent);
+      letter-spacing: 0.3px;
+    }
+    .hint {
+      font-size: 0.77rem;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+    label { font-size: 0.78rem; color: var(--muted); display: block; margin-bottom: 3px; }
+    input, select {
+      background: #0d151d;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 0.85rem;
+      width: 100%;
+    }
+    .field { flex: 1 1 115px; }
+    button {
+      background: #1b3348;
+      color: var(--text);
+      border: 1px solid #2e5578;
+      border-radius: 6px;
+      padding: 7px 11px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: #244562; }
+    button.danger { background: #4a1c1c; border-color: #9b2c2c; }
+    button.warn { background: #493310; border-color: #9c6b19; }
+    button.safe { background: #103d2e; border-color: #197c5b; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .kpi {
+      background: #0d151d;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px;
+    }
+    .kpi .val { font-size: 0.98rem; font-weight: 700; margin-top: 2px; }
+    .status-SAFE { color: var(--safe); }
+    .status-WARNING { color: var(--warn); }
+    .status-QUARANTINED { color: var(--danger); }
+    .alert-box {
+      background: #0d151d;
+      border-left: 3px solid var(--warn);
+      padding: 8px 10px;
+      margin-bottom: 8px;
+      border-radius: 4px;
+      font-size: 0.82rem;
+    }
+    .alert-box.HARD_FREEZE_LOCKOUT, .alert-box.TOR_EXHAUSTED_LOCKOUT { border-left-color: var(--danger); }
+    pre {
+      background: #0a1016;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      font-size: 0.76rem;
+      overflow-x: auto;
+      max-height: 240px;
+      margin: 8px 0 0;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Medicine Cold-Chain Safety Monitor</h1>
+      <div class="sub">Real-time truck temperature tracking, hidden-spoilage detection & tamper-proof audit trail</div>
+    </div>
+    <div style="display:flex; gap:8px; align-items:center;">
+      <span id="ws-pill" class="pill bad">Live Updates: Disconnected</span>
+      <span id="health-pill" class="pill">Safety Engine: Checking...</span>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <h2>1. Quick Problem Simulators</h2>
+      <div class="hint">One-click buttons to test how the system reacts to real-world road emergencies.</div>
+      <div class="row">
+        <div class="field">
+          <label>Shipment ID</label>
+          <input id="batch-id" value="KOL-CTC-001" />
+        </div>
+        <div class="field">
+          <label>Medicine</label>
+          <select id="drug-name">
+            <option>Trastuzumab</option>
+            <option>Adalimumab</option>
+            <option>Insulin Glargine</option>
+            <option>Bevacizumab</option>
+            <option>Rituximab</option>
+            <option>Pegfilgrastim</option>
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <button class="danger" title="Shows how average temperature looks okay while ice ruins the medicine" onclick="triggerDemo('freeze_mkt_trap')">Hidden Ice Freeze (-2.5°C)</button>
+        <button class="warn" title="Driver turns off the truck cooling fan to save diesel" onclick="triggerDemo('compressor_kill')">Cooling Turned Off (0A)</button>
+        <button title="Loading door opened briefly; medicine inside is still cold" onclick="triggerDemo('door_open_15m')">Door Left Open (16.4°C)</button>
+        <button class="warn" title="Extreme 46°C Odisha summer heat reduces safe buffer time" onclick="triggerDemo('heatwave_46c')">46°C Heatwave</button>
+        <button class="safe" title="Clear all readings and start fresh for this shipment" onclick="triggerDemo('reset_batch')">Reset Shipment</button>
+      </div>
+      <div class="kpi-grid">
+        <div class="kpi"><label>Medicine Safety</label><div id="k-status" class="val">—</div></div>
+        <div class="kpi"><label>Approval Needed</label><div id="k-lane" class="val">—</div></div>
+        <div class="kpi"><label>Delivery Priority</label><div id="k-lsfo" class="val">—</div></div>
+        <div class="kpi"><label>Average Temp (MKT)</label><div id="k-mkt" class="val">—</div></div>
+        <div class="kpi"><label>Safe Time (Avg / Worst)</label><div id="k-rta" class="val">—</div></div>
+        <div class="kpi"><label>Warm Budget Left</label><div id="k-tor" class="val">—</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>2. Send Sensor Readings</h2>
+      <div class="hint">Send a manual truck sensor reading or replay data saved while the truck had no internet.</div>
+      <div class="row">
+        <div class="field"><label>Inside Air Temp (°C)</label><input id="t-air" type="number" step="0.1" value="5.4" /></div>
+        <div class="field"><label>Medicine Temp (°C)</label><input id="t-core" type="number" step="0.1" value="4.6" /></div>
+        <div class="field"><label>Cooling Fan (Amps)</label><input id="t-fan" type="number" step="0.05" value="1.15" /></div>
+      </div>
+      <div class="row">
+        <div class="field"><label>Door Open? (0=No, 1=Yes)</label><input id="t-door" type="number" min="0" max="1" value="0" /></div>
+        <div class="field"><label>Light Inside? (0=No, 1=Yes)</label><input id="t-light" type="number" min="0" max="1" value="0" /></div>
+        <div class="field"><label>Box / Truck Type</label>
+          <select id="t-pkg">
+            <option value="ACTIVE_REEFER">Cooled Truck (Active)</option>
+            <option value="VIP_PCM">60h High-Tech Box (VIP)</option>
+            <option value="EPS_GEL">Basic Foam Ice Box</option>
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <button onclick="sendTelemetry()">Send Live Reading (3s)</button>
+        <button class="warn" onclick="sendOfflineBatch()">Replay Offline Dead-Zone Data</button>
+      </div>
+      <pre id="telemetry-out">Ready to receive readings.</pre>
+    </div>
+
+    <div class="card">
+      <h2>3. Pre-Trip Route & Weather Check</h2>
+      <div class="hint">Checks live road travel time & Odisha weather to block unsafe boxes before dispatch.</div>
+      <div class="row">
+        <div class="field"><label>Box / Truck Type</label>
+          <select id="pd-pkg">
+            <option value="EPS_GEL">Basic Foam Ice Box (EPS)</option>
+            <option value="VIP_PCM">60h High-Tech Box (VIP)</option>
+            <option value="ACTIVE_REEFER">Cooled Truck (Active)</option>
+          </select>
+        </div>
+        <div class="field"><label>Test Extreme Heat?</label>
+          <select id="pd-heat">
+            <option value="true">Yes (46°C Heatwave)</option>
+            <option value="false">No (Live Weather Forecast)</option>
+          </select>
+        </div>
+      </div>
+      <button onclick="checkPreDispatch()">Check If Safe To Ship</button>
+      <pre id="predispatch-out">Click to check if this box can survive the Kolkata → Cuttack trip.</pre>
+    </div>
+
+    <div class="card">
+      <h2>4. Driver Warnings & Safety Report</h2>
+      <div class="hint">Shows alerts in English, Odia & Hindi and lets a Quality Officer sign the tamper-proof report.</div>
+      <div id="alerts-container" style="margin-bottom:8px;">
+        <div style="color:var(--muted); font-size:0.82rem;">No active warnings — shipment is healthy.</div>
+      </div>
+      <div class="row">
+        <button onclick="fetchDossier()">View Safety Report</button>
+        <button class="safe" onclick="signDossier()">Approve & Sign Report (QA)</button>
+      </div>
+      <pre id="dossier-out">Click "View Safety Report" to verify the tamper-proof audit trail.</pre>
+    </div>
+
+    <div class="card" style="grid-column: 1 / -1;">
+      <h2>5. Live Truck Location Map (Kolkata → Cuttack / Bhubaneswar)</h2>
+      <div class="hint">Blue pin = Active shipment | Green pins = Approved emergency pharma cold-storage hubs (potato cold stores blocked).</div>
+      <div id="map" style="height:260px; border-radius:8px; border:1px solid var(--border); background:#0a1016;"></div>
+    </div>
+  </div>
+
+  <script>
+    const LANE_LABELS = {
+      ZERO_TOUCH: "Auto-Approved",
+      HUMAN_QA_HOLD: "Needs QA Review",
+      QUARANTINE_LOCKOUT: "Blocked — Do Not Use"
+    };
+    const LSFO_LABELS = {
+      STANDARD: "Normal Delivery",
+      HIGH_TURNOVER_URBAN: "Rush to Hospital",
+      HOLD_QUARANTINE: "Hold — Do Not Deliver"
+    };
+
+    const wsProto = location.protocol === "https:" ? "wss" : "ws";
+    let ws;
+
+    function connectWS() {
+      ws = new WebSocket(`${wsProto}://${location.host}/ws/live`);
+      const pill = document.getElementById("ws-pill");
+      ws.onopen = () => {
+        pill.textContent = "Live Updates: Connected";
+        pill.className = "pill ok";
+      };
+      ws.onclose = () => {
+        pill.textContent = "Live Updates: Reconnecting...";
+        pill.className = "pill bad";
+        setTimeout(connectWS, 2000);
+      };
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.batch_status) renderStatus(msg.batch_status);
+        if (msg.active_alerts) renderAlerts(msg.active_alerts);
+        if (msg.latest_telemetry && truckMarker) {
+          truckMarker.setLngLat([msg.latest_telemetry.lon, msg.latest_telemetry.lat]);
+        }
+      };
+    }
+
+    function renderStatus(s) {
+      const st = document.getElementById("k-status");
+      st.textContent = s.status;
+      st.className = `val status-${s.status}`;
+      document.getElementById("k-lane").textContent = LANE_LABELS[s.release_lane] || s.release_lane;
+      document.getElementById("k-lsfo").textContent = LSFO_LABELS[s.lsfo_priority] || s.lsfo_priority;
+      document.getElementById("k-mkt").textContent = `${s.rolling_mkt_c} °C`;
+      document.getElementById("k-rta").textContent = `${s.rta_hours_mean}h / ${s.rta_hours_low}h`;
+      document.getElementById("k-tor").textContent = `${s.tor_remaining_min} min`;
+    }
+
+    function renderAlerts(alerts) {
+      const box = document.getElementById("alerts-container");
+      if (!alerts || alerts.length === 0) {
+        box.innerHTML = '<div style="color:var(--muted); font-size:0.82rem;">No active warnings — shipment is healthy.</div>';
+        return;
+      }
+      box.innerHTML = alerts.map(a => `
+        <div class="alert-box ${a.alert_type}">
+          <strong>${a.alert_type}</strong> <span style="color:var(--muted);">(${a.shap_reason})</span><br/>
+          <div><b>EN:</b> ${a.message_en}</div>
+          <div><b>OD:</b> ${a.message_od}</div>
+          <div><b>HI:</b> ${a.message_hi}</div>
+        </div>
+      `).join("");
+    }
+
+    async function checkHealth() {
+      const r = await fetch("/health");
+      const j = await r.json();
+      document.getElementById("health-pill").textContent = `Safety Engine: Verified (${j.redis_connected ? "Redis" : "Local"})`;
+    }
+
+    let map, truckMarker;
+    async function initMap() {
+      try {
+        const cfg = await (await fetch("/config/public")).json();
+        if (!cfg.mapbox_access_token || typeof mapboxgl === "undefined") return;
+        mapboxgl.accessToken = cfg.mapbox_access_token;
+        map = new mapboxgl.Map({
+          container: "map",
+          style: "mapbox://styles/mapbox/dark-v11",
+          center: [85.8830, 20.4625],
+          zoom: 8.5
+        });
+        truckMarker = new mapboxgl.Marker({ color: "#38bdf8" })
+          .setLngLat([85.8830, 20.4625])
+          .setPopup(new mapboxgl.Popup().setText("Active Medicine Shipment"))
+          .addTo(map);
+        new mapboxgl.Marker({ color: "#10b981" }).setLngLat([85.9180, 20.5140]).setPopup(new mapboxgl.Popup().setText("Cuttack Approved Pharma Hub")).addTo(map);
+        new mapboxgl.Marker({ color: "#10b981" }).setLngLat([85.8545, 20.2961]).setPopup(new mapboxgl.Popup().setText("Bhubaneswar Approved Pharma Depot")).addTo(map);
+      } catch (e) {
+        console.warn("Mapbox init skipped", e);
+      }
+    }
+
+    async function triggerDemo(scenario) {
+      const batchId = encodeURIComponent(document.getElementById("batch-id").value);
+      const drug = encodeURIComponent(document.getElementById("drug-name").value);
+      const r = await fetch(`/demo/trigger/${scenario}?batch_id=${batchId}&drug_name=${drug}`, { method: "POST" });
+      const j = await r.json();
+      document.getElementById("telemetry-out").textContent = JSON.stringify(j, null, 2);
+      if (j.batch_status) renderStatus(j.batch_status);
+      if (j.active_alerts) renderAlerts(j.active_alerts);
+      if (scenario === "reset_batch") {
+        renderAlerts([]);
+        document.getElementById("k-status").textContent = "RESET";
+        document.getElementById("k-status").className = "val";
+        document.getElementById("k-lane").textContent = "—";
+        document.getElementById("k-lsfo").textContent = "—";
+        document.getElementById("k-mkt").textContent = "—";
+        document.getElementById("k-rta").textContent = "—";
+        document.getElementById("k-tor").textContent = "—";
+      }
+    }
+
+    async function sendTelemetry() {
+      const payload = {
+        batch_id: document.getElementById("batch-id").value,
+        timestamp: new Date().toISOString(),
+        air_temp: parseFloat(document.getElementById("t-air").value),
+        core_temp: parseFloat(document.getElementById("t-core").value),
+        fan_amps: parseFloat(document.getElementById("t-fan").value),
+        door_open: parseInt(document.getElementById("t-door").value, 10),
+        light_exposed: parseInt(document.getElementById("t-light").value, 10),
+        lat: 20.4625,
+        lon: 85.8830,
+        is_offline_sync: false,
+        drug_name: document.getElementById("drug-name").value,
+        packaging_tier: document.getElementById("t-pkg").value
+      };
+      const r = await fetch("/telemetry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const j = await r.json();
+      document.getElementById("telemetry-out").textContent = JSON.stringify(j, null, 2);
+      if (j.batch_status) renderStatus(j.batch_status);
+      if (j.active_alerts) renderAlerts(j.active_alerts);
+    }
+
+    async function sendOfflineBatch() {
+      const batchId = document.getElementById("batch-id").value;
+      const drug = document.getElementById("drug-name").value;
+      const now = Date.now();
+      const packets = [
+        { batch_id: batchId, timestamp: new Date(now - 60000).toISOString(), air_temp: 5.2, core_temp: 4.9, fan_amps: 1.15, door_open: 0, light_exposed: 0, lat: 20.4625, lon: 85.8830, is_offline_sync: true, drug_name: drug },
+        { batch_id: batchId, timestamp: new Date(now - 120000).toISOString(), air_temp: -3.0, core_temp: -2.4, fan_amps: 1.25, door_open: 0, light_exposed: 0, lat: 20.4625, lon: 85.8830, is_offline_sync: true, drug_name: drug }
+      ];
+      const r = await fetch("/telemetry/batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(packets)
+      });
+      const j = await r.json();
+      document.getElementById("telemetry-out").textContent = JSON.stringify(j, null, 2);
+    }
+
+    async function checkPreDispatch() {
+      const drug = encodeURIComponent(document.getElementById("drug-name").value);
+      const pkg = encodeURIComponent(document.getElementById("pd-pkg").value);
+      const heat = document.getElementById("pd-heat").value;
+      const r = await fetch(`/pre-dispatch?corridor=NH16&drug=${drug}&packaging=${pkg}&heatwave_demo=${heat}`);
+      const j = await r.json();
+      document.getElementById("predispatch-out").textContent = JSON.stringify(j, null, 2);
+    }
+
+    async function fetchDossier() {
+      const batchId = encodeURIComponent(document.getElementById("batch-id").value);
+      const r = await fetch(`/audit-dossier/${batchId}`);
+      const j = await r.json();
+      document.getElementById("dossier-out").textContent = JSON.stringify(j, null, 2);
+    }
+
+    async function signDossier() {
+      const batchId = encodeURIComponent(document.getElementById("batch-id").value);
+      const r = await fetch(`/audit-dossier/${batchId}/sign`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          qp_name: "Dr. S. Mohanty (QA Officer)",
+          qp_license_id: "CDSCO-QP-OD-441",
+          decision: "QUARANTINED",
+          notes: "Reviewed and signed via Safety Monitor"
+        })
+      });
+      const j = await r.json();
+      document.getElementById("dossier-out").textContent = JSON.stringify(j, null, 2);
+    }
+
+    connectWS();
+    checkHealth();
+    initMap();
+  </script>
+</body>
+</html>

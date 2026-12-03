@@ -1,0 +1,47 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: txbph02-postgres
+    environment:
+      POSTGRES_USER: coldchain
+      POSTGRES_PASSWORD: coldchain_secret
+      POSTGRES_DB: coldchain
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U coldchain -d coldchain"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: txbph02-redis
+    ports:
+      - "6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build: .
+    container_name: txbph02-backend
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://coldchain:coldchain_secret@postgres:5432/coldchain
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "8080:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  pgdata:
