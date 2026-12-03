@@ -3,6 +3,7 @@ import type { AppMode } from './api/types';
 import { AppShell } from './components/layout/AppShell';
 import { AppStateProvider } from './context/AppStateContext';
 import { ControlTowerPage } from './pages/ControlTowerPage';
+import { PreDispatchGatePage } from './pages/PreDispatchGatePage';
 
 interface RoutePlaceholderProps {
   eyebrow: string;
@@ -44,16 +45,7 @@ export function AppRoutes() {
     <Routes>
       <Route element={<AppShell />}>
         <Route path="/" element={<ControlTowerPage />} />
-        <Route
-          path="/pre-dispatch"
-          element={
-            <RoutePlaceholder
-              eyebrow="Thermal Gatekeeper"
-              title="T-24h Pre-Dispatch Gate"
-              description="Packaging tier selector, 24-hour Open-Meteo departure heat-load forecast, and dispatch release gate mount here."
-            />
-          }
-        />
+        <Route path="/pre-dispatch" element={<PreDispatchGatePage />} />
         <Route path="/shipments/:id" element={<SimulatorPlaceholder />} />
         <Route
           path="/qa-audit"

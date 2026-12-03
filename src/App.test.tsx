@@ -1,8 +1,39 @@
 import { render, screen, waitFor } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { cloneElement, isValidElement, type ReactNode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import App from './App';
+import App, { AppRoutes } from './App';
+import { AppStateProvider } from './context/AppStateContext';
 import { cn } from './lib/cn';
+
+vi.mock('recharts', async () => {
+  const actual = await vi.importActual<typeof import('recharts')>('recharts');
+  return {
+    ...actual,
+    ResponsiveContainer: ({
+      children,
+      height,
+    }: {
+      children?: ReactNode;
+      height?: number;
+    }) => (
+      <div
+        data-testid="responsive-container"
+        style={{ width: 760, height: typeof height === 'number' ? height : 260 }}
+      >
+        {isValidElement(children)
+          ? cloneElement(
+              children as React.ReactElement<{ width?: number; height?: number }>,
+              {
+                width: 760,
+                height: typeof height === 'number' ? height : 260,
+              },
+            )
+          : children}
+      </div>
+    ),
+  };
+});
 
 vi.mock('react-map-gl/mapbox', () => {
   const Map = ({ children }: { children?: ReactNode }) => (
@@ -40,6 +71,27 @@ describe('TX-BPH-02 BioShield East workspace smoke test', () => {
     expect(screen.getByText('Active Shipments')).toBeInTheDocument();
     expect(
       screen.getByRole('region', { name: /Live Shipment Feed/i }),
+    ).toBeInTheDocument();
+  });
+
+  it('renders PreDispatchGatePage on /pre-dispatch route', async () => {
+    render(
+      <AppStateProvider initialMode="REPLAY">
+        <MemoryRouter initialEntries={['/pre-dispatch']}>
+          <AppRoutes />
+        </MemoryRouter>
+      </AppStateProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/pending quarantine/i)).toBeInTheDocument();
+    });
+
+    expect(
+      screen.getByRole('heading', { name: /T-24h Pre-Dispatch Gate/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/14\.3h RTA < 18\.0h Transit \+ 6\.0h Buffer/i),
     ).toBeInTheDocument();
   });
 
