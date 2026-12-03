@@ -195,19 +195,14 @@ export function UnitEconomicsPage() {
   return (
     <div className="space-y-5">
       {/* Header Banner */}
-      <header className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:flex-row lg:items-center lg:justify-between">
+      <header className="flex flex-col gap-3 surface-card animate-rise p-5 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <p className="text-xs font-mono uppercase tracking-wider text-emerald-700">
+          <p className="text-[11px] font-mono font-semibold uppercase tracking-wider text-emerald-700">
             Clinical &amp; Financial Governance
           </p>
-          <h1 className="mt-1 text-xl font-semibold tracking-tight text-slate-950">
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-950">
             Unit Economics &amp; ROI
           </h1>
-          <p className="mt-1 max-w-3xl text-sm text-slate-600">
-            Four-tier Eastern India biologic consignment economics benchmarked
-            against legacy global trackers, CFA 2% commission headroom, and
-            physics-grounded alert-fatigue elimination.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">

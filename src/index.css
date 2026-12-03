@@ -1,14 +1,15 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "IBM Plex Sans", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
-  --color-canvas: #f8fafc;
-  --color-shell: #020617;
+  --color-canvas: #f4f6f9;
+  --color-shell: #0b0f17;
+  --color-accent: #f97316;
   --color-safe: #059669;
-  --color-warning: #D97706;
-  --color-lockout: #DC2626;
+  --color-warning: #d97706;
+  --color-lockout: #dc2626;
 }
 
 @layer base {
@@ -45,16 +46,112 @@
   }
 }
 
+@keyframes surfaceRise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes shimmerSlide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+@keyframes toastSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 @layer utilities {
   .tabular-telemetry {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
 
-  .clinical-grid {
-    background-image:
-      linear-gradient(to right, rgb(226 232 240 / 0.45) 1px, transparent 1px),
-      linear-gradient(to bottom, rgb(226 232 240 / 0.45) 1px, transparent 1px);
-    background-size: 24px 24px;
+  .surface-card {
+    background-color: #ffffff;
+    border-radius: 1rem;
+    border: 1px solid rgb(226 232 240 / 0.78);
+    box-shadow: 0 2px 14px -4px rgb(15 23 42 / 0.06);
+  }
+
+  .surface-card-interactive {
+    background-color: #ffffff;
+    border-radius: 1rem;
+    border: 1px solid rgb(226 232 240 / 0.78);
+    box-shadow: 0 2px 14px -4px rgb(15 23 42 / 0.06);
+    transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1),
+      border-color 220ms ease;
+  }
+
+  .surface-card-interactive:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 12px 28px -10px rgb(15 23 42 / 0.11);
+  }
+
+  .animate-rise {
+    animation: surfaceRise 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .animate-toast-in {
+    animation: toastSlideIn 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .stagger-1 {
+    animation-delay: 40ms;
+  }
+
+  .stagger-2 {
+    animation-delay: 85ms;
+  }
+
+  .stagger-3 {
+    animation-delay: 130ms;
+  }
+
+  .stagger-4 {
+    animation-delay: 175ms;
+  }
+
+  .progress-sheen::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: 45%;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      rgb(255 255 255 / 0.35),
+      transparent
+    );
+    animation: shimmerSlide 2.6s ease-in-out infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-rise,
+  .animate-toast-in,
+  .progress-sheen::after {
+    animation: none !important;
+  }
+
+  .surface-card-interactive:hover {
+    transform: none !important;
   }
 }

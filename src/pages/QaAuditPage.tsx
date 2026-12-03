@@ -270,25 +270,21 @@ export function QaAuditPage() {
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-4 animate-rise">
         <div>
           <p className="text-[11px] font-mono font-semibold uppercase tracking-wider text-emerald-700">
-            EU Annex 16 / FDA 21 CFR Part 11 Governance
+            EU Annex 16 / FDA 21 CFR Part 11
           </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-950">
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-950">
             QA Disposition &amp; GxP Audit Trail
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Strict legal separation between deterministic AI transit triage and
-            human Qualified Person (QP) batch sign-off.
-          </p>
         </div>
 
         {/* Two-Lane Queue Tabs */}
         <div
           role="tablist"
           aria-label="QA disposition queue lanes"
-          className="inline-flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-1 shadow-xs"
+          className="inline-flex flex-wrap items-center gap-1.5 rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-xs"
         >
           {LANE_TABS.map((tab) => {
             const selected = activeLane === tab.lane;

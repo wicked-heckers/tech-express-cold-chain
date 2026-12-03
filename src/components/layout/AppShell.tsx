@@ -70,21 +70,21 @@ export function AppShell({ children }: AppShellProps) {
   ];
 
   return (
-    <div className="h-screen flex overflow-hidden bg-slate-50 text-slate-900">
-      <aside className="w-64 shrink-0 bg-slate-950 text-slate-100 border-r border-slate-800 flex flex-col justify-between">
+    <div className="h-screen flex overflow-hidden bg-[#F4F6F9] text-slate-900">
+      <aside className="w-60 shrink-0 bg-[#0B0F17] text-slate-100 border-r border-slate-800/70 flex flex-col justify-between">
         <div className="flex flex-col min-h-0">
-          <div className="px-4 py-4 border-b border-slate-800/90 flex items-center gap-3">
-            <div className="h-9 w-9 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
+          <div className="px-4 py-5 border-b border-white/[0.07] flex items-center gap-3">
+            <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-emerald-500/20 via-emerald-500/10 to-orange-500/20 border border-white/10 flex items-center justify-center shrink-0 shadow-inner">
               <ShieldCheck
                 className="h-5 w-5 text-emerald-400"
                 aria-hidden="true"
               />
             </div>
             <div className="min-w-0">
-              <p className="text-sm font-semibold tracking-tight text-white truncate">
+              <p className="text-[13.5px] font-bold tracking-tight text-white truncate">
                 TX-BPH-02 BioShield East
               </p>
-              <p className="text-[11px] font-mono text-slate-400 truncate">
+              <p className="text-[10.5px] font-medium text-slate-400 truncate">
                 Eastern India Cold Chain
               </p>
             </div>
@@ -103,35 +103,46 @@ export function AppShell({ children }: AppShellProps) {
                   end={item.end}
                   className={({ isActive }) =>
                     cn(
-                      'group flex items-center justify-between gap-2.5 rounded-r-md px-3 py-2.5 text-sm font-medium transition-colors',
-                      'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950',
+                      'group flex items-center justify-between gap-2.5 rounded-xl px-3 py-2.5 text-[13px] font-medium transition-all duration-200',
+                      'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0B0F17]',
                       isActive
-                        ? 'bg-slate-800/90 text-white border-l-2 border-emerald-500'
-                        : 'text-slate-300 border-l-2 border-transparent hover:bg-slate-900 hover:text-white',
+                        ? 'bg-white/[0.11] text-white shadow-xs border-l-2 border-emerald-500 ring-1 ring-white/10'
+                        : 'text-slate-400 border-l-2 border-transparent hover:bg-white/[0.05] hover:text-slate-100',
                     )
                   }
                 >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <Icon
-                      className="h-4 w-4 shrink-0 text-slate-400 group-hover:text-emerald-400"
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">{item.label}</span>
-                  </span>
+                  {({ isActive }) => (
+                    <>
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={cn(
+                            'flex h-7 w-7 items-center justify-center rounded-lg transition-colors shrink-0',
+                            isActive
+                              ? 'bg-orange-500/20 text-orange-400'
+                              : 'bg-white/[0.03] text-slate-400 group-hover:text-slate-200',
+                          )}
+                        >
+                          <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                        </span>
+                        <span className="truncate">{item.label}</span>
+                      </span>
 
-                  {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
-                    <span
-                      aria-label={`${item.badgeCount} pending quarantine items`}
-                      className="inline-flex items-center justify-center rounded-full bg-amber-500/20 border border-amber-400/40 px-2 py-0.5 text-[11px] font-mono font-semibold text-amber-300 tabular-telemetry shrink-0"
-                    >
-                      {item.badgeCount}
-                    </span>
-                  )}
+                      {typeof item.badgeCount === 'number' &&
+                        item.badgeCount > 0 && (
+                          <span
+                            aria-label={`${item.badgeCount} pending quarantine items`}
+                            className="inline-flex items-center justify-center rounded-full bg-amber-500/20 border border-amber-400/35 px-2 py-0.5 text-[10.5px] font-mono font-semibold text-amber-300 tabular-telemetry shrink-0"
+                          >
+                            {item.badgeCount}
+                          </span>
+                        )}
 
-                  {item.tag && (
-                    <span className="inline-flex items-center rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 text-[10px] font-mono font-semibold tracking-wider text-cyan-300 shrink-0">
-                      {item.tag}
-                    </span>
+                      {item.tag && (
+                        <span className="inline-flex items-center rounded-md bg-white/[0.07] px-1.5 py-0.5 text-[10px] font-mono font-semibold tracking-wider text-slate-300 shrink-0">
+                          {item.tag}
+                        </span>
+                      )}
+                    </>
                   )}
                 </NavLink>
               );
@@ -139,20 +150,23 @@ export function AppShell({ children }: AppShellProps) {
           </nav>
         </div>
 
-        <div className="px-4 py-3 border-t border-slate-800/90 flex items-center justify-between text-[11px] font-mono text-slate-400 tabular-telemetry">
+        <div className="px-4 py-3.5 border-t border-white/[0.07] flex items-center justify-between text-[10.5px] font-mono text-slate-500 tabular-telemetry">
           <span>ANNEX 16 / ALCOA+</span>
-          <span className="text-emerald-400">READY</span>
+          <span className="inline-flex items-center gap-1.5 text-emerald-400">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            READY
+          </span>
         </div>
       </aside>
 
       <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
         <TopStatusBar />
 
-        <main className="flex-1 overflow-y-auto overflow-x-hidden clinical-grid p-6">
+        <main className="flex-1 overflow-y-auto overflow-x-hidden p-5 lg:p-6">
           {children ?? <Outlet />}
         </main>
 
-        <footer className="shrink-0 border-t border-slate-200 bg-white/95 px-5 py-2 text-xs text-slate-600">
+        <footer className="shrink-0 border-t border-slate-200/70 bg-white/80 backdrop-blur-xs px-5 py-2 text-[11px] text-slate-500">
           <p className="leading-snug" title={SCIENTIFIC_HONESTY_TEXT}>
             {SCIENTIFIC_HONESTY_TEXT}
           </p>

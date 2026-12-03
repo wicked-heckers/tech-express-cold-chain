@@ -880,14 +880,14 @@ export function CorridorMap({
         )}
       </Map>
 
-      {/* Top-Left Floating Layer Control Card & Basemap Mode Indicator */}
-      <div className="pointer-events-none absolute top-3 left-3 z-10 flex flex-col gap-2 max-w-[260px]">
+      {/* Top-Left Compact Glassmorphic Layer Dock & Basemap Pill */}
+      <div className="pointer-events-none absolute top-3 left-3 z-10 flex flex-col gap-2 max-w-[235px]">
         <div
           className={cn(
-            'pointer-events-auto inline-flex items-center gap-1.5 self-start rounded-full border px-2.5 py-1 text-[11px] font-mono font-semibold shadow-xs backdrop-blur-xs',
+            'pointer-events-auto inline-flex items-center gap-1.5 self-start rounded-full border px-2.5 py-1 text-[10.5px] font-mono font-semibold shadow-sm backdrop-blur-md',
             useOfflineStyle
-              ? 'border-amber-300 bg-amber-50/95 text-amber-900'
-              : 'border-emerald-300 bg-white/95 text-slate-800',
+              ? 'border-amber-300/90 bg-amber-50/90 text-amber-900'
+              : 'border-white/70 bg-white/90 text-slate-700',
           )}
         >
           <Radio
@@ -906,37 +906,38 @@ export function CorridorMap({
 
         <section
           aria-label="Corridor map layer controls"
-          className="pointer-events-auto rounded-xl border border-slate-200 bg-white/95 p-3 shadow-md backdrop-blur-xs"
+          className="pointer-events-auto rounded-2xl border border-white/80 bg-white/90 p-2.5 shadow-lg backdrop-blur-md"
         >
-          <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-            <Layers className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />
-            <span>Overlay Layers</span>
+          <div className="mb-2 flex items-center justify-between gap-2 px-0.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+            <span className="inline-flex items-center gap-1.5">
+              <Layers className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />
+              <span>Map Overlays</span>
+            </span>
+            <span className="rounded-full bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+              {Object.values(layers).filter(Boolean).length}/4
+            </span>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             {LAYER_TOGGLE_CONFIGS.map((item) => {
               const enabled = layers[item.key];
               return (
                 <div
                   key={item.key}
-                  className="flex items-center justify-between gap-2.5"
+                  title={item.subtitle}
+                  className="flex items-center justify-between gap-2 rounded-lg px-1.5 py-1 transition-colors hover:bg-slate-100/70"
                 >
-                  <div className="flex items-start gap-2 min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
                     <span
                       aria-hidden="true"
                       className={cn(
-                        'mt-1 h-2.5 w-2.5 shrink-0 rounded-xs border',
+                        'h-2.5 w-2.5 shrink-0 rounded-full border',
                         item.swatchClass,
                       )}
                     />
-                    <div className="min-w-0">
-                      <div className="text-xs font-medium text-slate-900 leading-tight truncate">
-                        {item.label}
-                      </div>
-                      <div className="text-[10px] text-slate-500 leading-tight truncate">
-                        {item.subtitle}
-                      </div>
-                    </div>
+                    <span className="text-[11.5px] font-semibold text-slate-800 leading-tight truncate">
+                      {item.label}
+                    </span>
                   </div>
 
                   <button
@@ -946,7 +947,7 @@ export function CorridorMap({
                     aria-label={item.label}
                     onClick={() => toggleLayer(item.key)}
                     className={cn(
-                      'relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-1',
+                      'relative inline-flex h-4.5 w-8 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 focus-visible:ring-offset-1',
                       enabled
                         ? 'border-emerald-600 bg-emerald-600'
                         : 'border-slate-300 bg-slate-200',
@@ -954,7 +955,7 @@ export function CorridorMap({
                   >
                     <span
                       className={cn(
-                        'inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform',
+                        'inline-block h-3 w-3 transform rounded-full bg-white shadow-xs transition-transform',
                         enabled ? 'translate-x-4' : 'translate-x-0.5',
                       )}
                     />
@@ -970,7 +971,7 @@ export function CorridorMap({
       {hoveredDeadZone && (
         <div
           role="status"
-          className="pointer-events-none absolute top-14 right-3 z-10 max-w-xs rounded-lg border border-amber-300 bg-amber-50/95 px-3 py-2 text-[11px] text-amber-950 shadow-md backdrop-blur-xs"
+          className="pointer-events-none absolute top-14 right-3 z-10 max-w-xs rounded-xl border border-amber-300/90 bg-amber-50/95 px-3 py-2 text-[11px] text-amber-950 shadow-lg backdrop-blur-md animate-toast-in"
         >
           <div className="font-semibold flex items-center gap-1.5">
             <WifiOff className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
@@ -982,8 +983,8 @@ export function CorridorMap({
         </div>
       )}
 
-      {/* Bottom-Left Compact Clinical Legend */}
-      <div className="pointer-events-auto absolute bottom-3 left-3 z-10 rounded-lg border border-slate-200 bg-white/95 px-3 py-2 text-[11px] text-slate-700 shadow-sm backdrop-blur-xs">
+      {/* Bottom-Left Ultra-Compact Glassmorphic Legend */}
+      <div className="pointer-events-auto absolute bottom-3 left-3 z-10 rounded-full border border-white/80 bg-white/90 px-3.5 py-1.5 text-[10.5px] text-slate-700 shadow-md backdrop-blur-md">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="inline-flex items-center gap-1 font-medium">
             <span className="h-2.5 w-2.5 rounded-full bg-[#059669]" />

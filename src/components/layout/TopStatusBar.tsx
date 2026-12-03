@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   CheckCircle2,
   Lock,
-  Radio,
   ShieldAlert,
   X,
 } from 'lucide-react';
@@ -85,20 +84,20 @@ export function TopStatusBar() {
 
   return (
     <>
-      <header className="h-14 shrink-0 border-b border-slate-200 bg-white px-5 flex items-center justify-between gap-4">
+      <header className="h-14 shrink-0 border-b border-slate-200/70 bg-white/85 backdrop-blur-md px-5 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
-          <span className="text-sm font-semibold text-slate-900 truncate">
+          <span className="text-[14px] font-bold tracking-tight text-slate-900 truncate">
             {contextLabel}
           </span>
           <span className="text-slate-300 select-none" aria-hidden="true">
-            /
+            •
           </span>
           <div
             className={cn(
-              'inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-mono font-semibold tracking-wider whitespace-nowrap',
+              'inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-[10.5px] font-mono font-semibold tracking-wider whitespace-nowrap transition-colors',
               isLive
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                : 'border-amber-200 bg-amber-50 text-amber-800',
+                ? 'border-emerald-200/90 bg-emerald-50/80 text-emerald-700'
+                : 'border-amber-200/90 bg-amber-50/80 text-amber-800',
             )}
           >
             <span className="relative flex h-2 w-2" aria-hidden="true">
@@ -114,30 +113,27 @@ export function TopStatusBar() {
             </span>
             <span>{isLive ? 'LIVE TELEMETRY' : 'REPLAY SNAPSHOT'}</span>
           </div>
-          <span className="hidden xl:inline-flex items-center gap-1 text-xs text-slate-500 whitespace-nowrap">
-            <Radio className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-            Eastern India Network
-          </span>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
-          <div className="relative">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div
+            className="relative"
+            onMouseEnter={() => setTooltipOpen(true)}
+            onMouseLeave={() => setTooltipOpen(false)}
+          >
             <button
               type="button"
               aria-describedby={tooltipOpen ? tooltipId : undefined}
-              aria-expanded={tooltipOpen}
-              onMouseEnter={() => setTooltipOpen(true)}
-              onMouseLeave={() => setTooltipOpen(false)}
               onFocus={() => setTooltipOpen(true)}
               onBlur={() => setTooltipOpen(false)}
               onKeyDown={handlePillKeyDown}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700 transition-colors whitespace-nowrap',
-                'hover:border-slate-300 hover:bg-slate-200/70',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2',
+                'inline-flex items-center gap-1.5 rounded-full border border-slate-200/80 bg-slate-100/80 px-3 py-1 text-[11.5px] font-medium text-slate-700 transition-all duration-200 whitespace-nowrap',
+                'hover:border-slate-300 hover:bg-white hover:shadow-xs',
+                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 focus-visible:ring-offset-2',
               )}
             >
-              <Lock className="h-3.5 w-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+              <Lock className="h-3 w-3 text-emerald-700 shrink-0" aria-hidden="true" />
               <span>Physics ODE + Static ML v1.0 (Frozen)</span>
             </button>
 
@@ -145,9 +141,11 @@ export function TopStatusBar() {
               <div
                 id={tooltipId}
                 role="tooltip"
-                className="absolute right-0 top-full mt-2 w-80 sm:w-96 z-50 rounded-lg border border-slate-700 bg-slate-950 p-3 text-xs leading-relaxed text-slate-100 shadow-lg"
+                className="absolute right-0 top-full pt-1.5 w-80 sm:w-96 z-50"
               >
-                {EU_GMP_ANNEX_22_TOOLTIP}
+                <div className="rounded-xl border border-slate-800 bg-[#0B0F17] p-3 text-xs leading-relaxed text-slate-100 shadow-xl animate-toast-in">
+                  {EU_GMP_ANNEX_22_TOOLTIP}
+                </div>
               </div>
             )}
           </div>
@@ -155,14 +153,14 @@ export function TopStatusBar() {
           <div
             role="group"
             aria-label="Telemetry mode"
-            className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5"
+            className="inline-flex items-center rounded-full border border-slate-200/80 bg-slate-100/90 p-0.5"
           >
             <button
               type="button"
               aria-pressed={isLive}
               onClick={() => setMode('LIVE')}
               className={cn(
-                'rounded-md px-2.5 py-1 text-xs font-mono font-semibold tracking-wide transition-colors',
+                'rounded-full px-3 py-1 text-[11px] font-mono font-semibold tracking-wide transition-all duration-200',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-1',
                 isLive
                   ? 'bg-emerald-600 text-white shadow-xs'
@@ -176,7 +174,7 @@ export function TopStatusBar() {
               aria-pressed={!isLive}
               onClick={() => setMode('REPLAY')}
               className={cn(
-                'rounded-md px-2.5 py-1 text-xs font-mono font-semibold tracking-wide transition-colors',
+                'rounded-full px-3 py-1 text-[11px] font-mono font-semibold tracking-wide transition-all duration-200',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-1',
                 !isLive
                   ? 'bg-amber-600 text-white shadow-xs'
@@ -194,7 +192,7 @@ export function TopStatusBar() {
           role="status"
           aria-live="polite"
           className={cn(
-            'fixed top-16 right-5 z-50 flex items-center gap-3 rounded-lg border px-4 py-2.5 text-xs font-medium shadow-md max-w-md',
+            'fixed top-16 right-5 z-50 flex items-center gap-3 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-lg max-w-md animate-toast-in backdrop-blur-md',
             toastStyles.container,
           )}
         >

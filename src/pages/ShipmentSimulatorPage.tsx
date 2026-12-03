@@ -296,7 +296,7 @@ export function ShipmentSimulatorPage() {
       {/* 1. Header & Context Strip */}
       <header
         data-testid="simulator-header"
-        className="rounded-xl border border-slate-200 bg-white px-4 py-3.5 shadow-xs"
+        className="surface-card animate-rise px-5 py-4"
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1.5">
@@ -357,7 +357,7 @@ export function ShipmentSimulatorPage() {
       {/* 2. Top Action Bar — 4 Numbered Red-Team Stress Buttons + Reset */}
       <section
         aria-label="Red-Team Stress Injection Controls"
-        className="rounded-xl border border-slate-200 bg-white p-3 shadow-xs"
+        className="surface-card animate-rise stagger-1 p-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
