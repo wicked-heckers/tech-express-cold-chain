@@ -96,10 +96,20 @@ export function configureApiClient(config: ApiClientConfig): void {
   if ('onAutoFallbackToReplay' in config) {
     autoFallbackHandler = config.onAutoFallbackToReplay;
   }
-  fallbackNotified = false;
+  if (modeGetter() === 'LIVE') {
+    fallbackNotified = false;
+  }
   inFlightLiveRequests = 0;
   createdShipments.clear();
   signedDossiers.clear();
+}
+
+/**
+ * Resets the single-flight auto-fallback toast guard so toggling back to LIVE
+ * allows a subsequent LIVE network failure or timeout to trigger fallback notifications.
+ */
+export function resetFallbackGuard(): void {
+  fallbackNotified = false;
 }
 
 async function fetchWithTimeout(url: string, init?: RequestInit): Promise<Response> {
