@@ -95,6 +95,27 @@ describe('TX-BPH-02 BioShield East workspace smoke test', () => {
     ).toBeInTheDocument();
   });
 
+  it('renders ShipmentSimulatorPage on /shipments/:id route', async () => {
+    render(
+      <AppStateProvider initialMode="REPLAY">
+        <MemoryRouter initialEntries={['/shipments/SHP-NH16-001']}>
+          <AppRoutes />
+        </MemoryRouter>
+      </AppStateProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('simulator-header')).toBeInTheDocument();
+    });
+
+    expect(
+      screen.getByRole('heading', { name: /Trastuzumab/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /1\. Open Dock Door \(15 Min\)/i }),
+    ).toBeInTheDocument();
+  });
+
   it('merges conditional and conflicting Tailwind classes via cn', () => {
     const isLocked = true;
     const isSafe = false;

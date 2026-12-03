@@ -1,9 +1,10 @@
-import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import type { AppMode } from './api/types';
 import { AppShell } from './components/layout/AppShell';
 import { AppStateProvider } from './context/AppStateContext';
 import { ControlTowerPage } from './pages/ControlTowerPage';
 import { PreDispatchGatePage } from './pages/PreDispatchGatePage';
+import { ShipmentSimulatorPage } from './pages/ShipmentSimulatorPage';
 
 interface RoutePlaceholderProps {
   eyebrow: string;
@@ -25,17 +26,6 @@ function RoutePlaceholder({ eyebrow, title, description }: RoutePlaceholderProps
   );
 }
 
-function SimulatorPlaceholder() {
-  const { id } = useParams<{ id: string }>();
-  return (
-    <RoutePlaceholder
-      eyebrow={`Shipment Telemetry :: ${id ?? 'SHP-NH16-001'}`}
-      title="Red-Team Simulator"
-      description="Two-node enthalpy twin, anti-tamper hardware signals, and fault-injection stress controls mount here."
-    />
-  );
-}
-
 /**
  * Application route tree wrapped inside the persistent {@link AppShell}.
  * Exported separately so tests can mount it inside a `MemoryRouter`.
@@ -46,7 +36,7 @@ export function AppRoutes() {
       <Route element={<AppShell />}>
         <Route path="/" element={<ControlTowerPage />} />
         <Route path="/pre-dispatch" element={<PreDispatchGatePage />} />
-        <Route path="/shipments/:id" element={<SimulatorPlaceholder />} />
+        <Route path="/shipments/:id" element={<ShipmentSimulatorPage />} />
         <Route
           path="/qa-audit"
           element={
