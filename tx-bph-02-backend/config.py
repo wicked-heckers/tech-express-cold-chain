@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     env: str = "development"
     allow_demo_endpoints: bool = True
     device_api_key: str = "tx-bph-02-dev-key"
+    qa_api_key: str = "tx-bph-02-qa-dev-key"
     cors_allow_origins: str = "*"
 
     database_url: str = f"sqlite:///{(BASE_DIR / 'coldchain.db').as_posix()}"

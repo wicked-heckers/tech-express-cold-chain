@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Iterator
@@ -23,6 +24,7 @@ from sqlalchemy import (
     create_engine,
     delete,
     event,
+    inspect,
     select,
     text,
     update,
@@ -70,6 +72,7 @@ batch_status = Table(
     Column("status", String(32), nullable=False),
     Column("release_lane", String(32), nullable=False),
     Column("lsfo_priority", String(32), nullable=False),
+    Column("latest_packet_timestamp", String(64), nullable=True),
     Column("updated_at", String(64), nullable=False),
 )
 
@@ -114,6 +117,16 @@ batches_manifest = Table(
 )
 
 _engine_cache: dict[str, Engine] = {}
+_sessionmaker_cache: dict[str, sessionmaker] = {}
+_sqlite_batch_locks: dict[str, threading.RLock] = {}
+_sqlite_locks_guard = threading.Lock()
+
+
+def _get_sqlite_lock(lock_key: str) -> threading.RLock:
+    with _sqlite_locks_guard:
+        if lock_key not in _sqlite_batch_locks:
+            _sqlite_batch_locks[lock_key] = threading.RLock()
+        return _sqlite_batch_locks[lock_key]
 
 
 def get_database_url() -> str:
@@ -130,7 +143,7 @@ def get_engine(db_url: str | None = None) -> Engine:
     url = db_url or get_database_url()
     if url not in _engine_cache:
         is_sqlite = url.startswith("sqlite")
-        connect_args = {"check_same_thread": False} if is_sqlite else {}
+        connect_args = {"check_same_thread": False, "timeout": 30.0} if is_sqlite else {}
         engine = create_engine(
             url,
             connect_args=connect_args,
@@ -142,6 +155,7 @@ def get_engine(db_url: str | None = None) -> Engine:
             def _set_sqlite_pragma(dbapi_conn, _conn_record):
                 cursor = dbapi_conn.cursor()
                 cursor.execute("PRAGMA journal_mode=WAL;")
+                cursor.execute("PRAGMA busy_timeout=30000;")
                 cursor.execute("PRAGMA foreign_keys=ON;")
                 cursor.close()
         _engine_cache[url] = engine
@@ -151,9 +165,11 @@ def get_engine(db_url: str | None = None) -> Engine:
 @contextmanager
 def get_session(db_url: str | None = None) -> Iterator[Session]:
     """Yield a transactional SQLAlchemy Session."""
-    engine = get_engine(db_url)
-    SessionLocal = sessionmaker(bind=engine, expire_on_commit=False, future=True)
-    session = SessionLocal()
+    url = db_url or get_database_url()
+    engine = get_engine(url)
+    if url not in _sessionmaker_cache:
+        _sessionmaker_cache[url] = sessionmaker(bind=engine, expire_on_commit=False, future=True)
+    session = _sessionmaker_cache[url]()
     try:
         yield session
         session.commit()
@@ -161,7 +177,39 @@ def get_session(db_url: str | None = None) -> Iterator[Session]:
         session.rollback()
         raise
     finally:
+        for lock in reversed(session.info.pop("_batch_locks", [])):
+            lock.release()
         session.close()
+
+
+def acquire_batch_lock(session: Session, batch_id: str) -> None:
+    """Serialize per-batch reads and writes on both PostgreSQL and SQLite."""
+    dialect = session.bind.dialect.name if session.bind else "sqlite"
+    if dialect == "postgresql":
+        lock_key = int(hashlib.sha256(batch_id.encode("utf-8")).hexdigest()[:15], 16)
+        session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": lock_key})
+        return
+
+    held_keys: set[str] = session.info.setdefault("_batch_lock_keys", set())
+    db_key = f"{session.bind.url if session.bind else 'sqlite'}:{batch_id}"
+    if db_key in held_keys:
+        return
+    lock = _get_sqlite_lock(db_key)
+    lock.acquire()
+    held_keys.add(db_key)
+    session.info.setdefault("_batch_locks", []).append(lock)
+    if not session.in_transaction():
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+
+
+def _ensure_migrations(engine: Engine) -> None:
+    """Apply additive schema migrations for existing DB volumes."""
+    inspector = inspect(engine)
+    if inspector.has_table("batch_status"):
+        cols = {c["name"] for c in inspector.get_columns("batch_status")}
+        if "latest_packet_timestamp" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE batch_status ADD COLUMN latest_packet_timestamp VARCHAR(64)"))
 
 
 def init_db(db_url: str | None = None) -> None:
@@ -170,6 +218,7 @@ def init_db(db_url: str | None = None) -> None:
     try:
         engine = get_engine(url)
         metadata.create_all(engine)
+        _ensure_migrations(engine)
     except Exception:
         if get_settings().env.lower() == "production" or url.startswith("sqlite"):
             raise
@@ -177,6 +226,7 @@ def init_db(db_url: str | None = None) -> None:
         os.environ["DATABASE_URL"] = fallback_url
         engine = get_engine(fallback_url)
         metadata.create_all(engine)
+        _ensure_migrations(engine)
 
 
 def compute_record_hash(prev_hash: str, row_data: dict[str, Any]) -> str:
@@ -213,6 +263,16 @@ def get_last_telemetry_point(session: Session, batch_id: str) -> dict[str, Any] 
     return dict(row) if row else None
 
 
+def get_batch_telemetry_rows(session: Session, batch_id: str) -> list[dict[str, Any]]:
+    """Return all telemetry rows for a batch ordered by insertion id."""
+    rows = session.execute(
+        select(telemetry_logs)
+        .where(telemetry_logs.c.batch_id == batch_id)
+        .order_by(telemetry_logs.c.id.asc())
+    ).mappings().all()
+    return [dict(r) for r in rows]
+
+
 def insert_telemetry_record(
     session: Session,
     packet: dict[str, Any],
@@ -223,12 +283,10 @@ def insert_telemetry_record(
     Uses row-level locking on PostgreSQL (or immediate lock on SQLite) to prevent chain forks.
     """
     batch_id = str(packet["batch_id"])
+    acquire_batch_lock(session, batch_id)
     dialect = session.bind.dialect.name if session.bind else "sqlite"
 
     if dialect == "postgresql":
-        # Advisory transaction lock keyed on batch_id prevents concurrent chain forks
-        lock_key = int(hashlib.sha256(batch_id.encode("utf-8")).hexdigest()[:15], 16)
-        session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": lock_key})
         stmt = (
             select(telemetry_logs.c.record_hash)
             .where(telemetry_logs.c.batch_id == batch_id)
@@ -335,6 +393,7 @@ def upsert_batch_status(session: Session, status_data: dict[str, Any]) -> dict[s
         "status": status_data["status"],
         "release_lane": status_data["release_lane"],
         "lsfo_priority": status_data["lsfo_priority"],
+        "latest_packet_timestamp": status_data.get("latest_packet_timestamp"),
         "updated_at": updated_at,
     }
     dialect = session.bind.dialect.name if session.bind else "sqlite"
@@ -352,6 +411,7 @@ def upsert_batch_status(session: Session, status_data: dict[str, Any]) -> dict[s
             "status": stmt.excluded.status,
             "release_lane": stmt.excluded.release_lane,
             "lsfo_priority": stmt.excluded.lsfo_priority,
+            "latest_packet_timestamp": stmt.excluded.latest_packet_timestamp,
             "updated_at": stmt.excluded.updated_at,
         },
     )

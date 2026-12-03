@@ -105,7 +105,7 @@ def classify_regime(
     ):
         return "COMPRESSOR_KILL"
 
-    if door_open == 1 and air_temp > 12.0 and core_temp < 8.0:
+    if door_open == 1:
         return "DOOR_OPEN_OPS"
 
     if abs(air_temp - core_temp) > 8.0 and door_open == 0:
@@ -127,7 +127,7 @@ def solve_rta_two_node_ode(
     packaging_tier: str = "ACTIVE_REEFER",
     delta_k_asset: float = 1.0,
     max_horizon_hours: float = 96.0,
-    dt_sec: float = 300.0,
+    dt_sec: float = 60.0,
 ) -> float:
     """
     Integrate 2-node (air + payload core with PCM enthalpy buffer) ODE forward
@@ -164,12 +164,12 @@ def solve_rta_two_node_ode(
 
         # Thermostat cut-off prevents active reefer from over-freezing below 3.5C
         if cooling_w > 0.0 and t_air <= 3.5:
-            q_net_air = max(0.0, q_wall - q_pack + door_infiltration_w)
+            q_net_air = q_wall - q_pack + door_infiltration_w
 
         t_air += (q_net_air / c_air) * dt_sec
 
-        # PCM latent heat buffer absorbs incoming heat around 2-6C
-        if q_pack > 0.0 and pcm_remaining > 0.0:
+        # PCM latent heat buffer absorbs incoming heat in its 1.5-6.5C phase-change window
+        if q_pack > 0.0 and pcm_remaining > 0.0 and 1.5 <= t_core <= 6.5:
             absorbed = min(pcm_remaining, q_pack * dt_sec * 0.75)
             pcm_remaining -= absorbed
             effective_q_core = q_pack - (absorbed / dt_sec)

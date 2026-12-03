@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,7 +55,8 @@ class FrozenResidualPredictor:
 
         expected_meta = json.loads(self.hash_path.read_text(encoding="utf-8"))
         expected_sha = str(expected_meta["sha256"]).strip().lower()
-        actual_sha = hashlib.sha256(self.model_path.read_bytes()).hexdigest().lower()
+        model_bytes = self.model_path.read_bytes()
+        actual_sha = hashlib.sha256(model_bytes).hexdigest().lower()
 
         if actual_sha != expected_sha:
             raise RuntimeError(
@@ -62,7 +64,7 @@ class FrozenResidualPredictor:
                 f"(expected {expected_sha}, got {actual_sha})"
             )
 
-        self._artifact = joblib.load(self.model_path)
+        self._artifact = joblib.load(io.BytesIO(model_bytes))
         self._verified_sha256 = actual_sha
         return actual_sha
 
@@ -88,28 +90,46 @@ class FrozenResidualPredictor:
             self.load_and_verify()
 
         assert self._artifact is not None
-        pkg_code = PACKAGING_CODE_MAP.get(packaging_tier, 2.0)
+        pkg_code = PACKAGING_CODE_MAP.get(packaging_tier, 0.0)
         features = np.array(
             [[t_amb_c, solar_w_m2, hour_of_day, lat, lon, fan_amps, float(door_open), pkg_code]],
             dtype=float,
         )
-        delay_pred = float(self._artifact["delay_model"].predict(features)[0])
-        aging_pred = float(self._artifact["aging_model"].predict(features)[0])
+        delay_model = self._artifact["delay_model"]
+        aging_model = self._artifact["aging_model"]
+        delay_raw = float(delay_model.predict(features)[0])
+        aging_raw = float(aging_model.predict(features)[0])
 
-        delay_pred = round(max(0.1, delay_pred), 2)
-        aging_pred = round(max(0.9, min(1.6, aging_pred)), 3)
+        delay_pred = round(max(0.1, delay_raw), 2)
+        aging_pred = round(max(0.9, min(1.6, aging_raw)), 3)
 
-        drivers = []
-        if t_amb_c >= 40.0:
-            drivers.append(f"extreme_ambient={t_amb_c:.1f}C")
-        if solar_w_m2 >= 600.0:
-            drivers.append(f"high_solar={solar_w_m2:.0f}W/m2")
-        if door_open == 1:
-            drivers.append("door_open_infiltration")
-        if pkg_code == 0.0:
-            drivers.append("EPS_GEL_high_k")
-        if not drivers:
-            drivers.append(f"NH16_corridor_delay={delay_pred:.2f}h")
+        # Leave-one-out feature sensitivity relative to nominal NH-16 baseline
+        baseline = np.array([[32.0, 400.0, 12.0, 20.4625, 85.8830, 1.15, 0.0, 2.0]], dtype=float)
+        feature_labels = [
+            f"ambient={t_amb_c:.1f}C",
+            f"solar={solar_w_m2:.0f}W/m2",
+            f"hour={int(hour_of_day):02d}h",
+            f"lat={lat:.2f}",
+            f"lon={lon:.2f}",
+            f"fan={fan_amps:.2f}A",
+            "door_open" if door_open else "door_closed",
+            f"pkg={packaging_tier}",
+        ]
+        perturbed = np.repeat(features, len(feature_labels), axis=0)
+        for idx in range(len(feature_labels)):
+            perturbed[idx, idx] = baseline[0, idx]
+        delay_deltas = delay_raw - delay_model.predict(perturbed)
+        aging_deltas = aging_raw - aging_model.predict(perturbed)
+
+        scored: list[tuple[float, str]] = []
+        for idx, label in enumerate(feature_labels):
+            d_del = float(delay_deltas[idx])
+            a_del = float(aging_deltas[idx])
+            score = abs(d_del) + abs(a_del) * 5.0
+            if d_del >= 0.05 or a_del >= 0.01:
+                scored.append((score, f"{label}(+{d_del:.2f}h, +{a_del:.3f}k)"))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        drivers = [item[1] for item in scored[:3]] or [f"NH16_corridor_delay={delay_pred:.2f}h"]
 
         return ResidualPrediction(
             delta_t_delay_hours=delay_pred,

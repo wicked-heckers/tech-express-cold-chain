@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections import deque
 from typing import Any
 
@@ -13,6 +14,7 @@ from aci_margin import MondrianACI
 from config import get_settings
 
 ACI_STATE_KEY = "txbph02:aci_state"
+DEMO_AMBIENT_KEY = "txbph02:demo_ambient_override_c"
 WS_CHANNEL = "txbph02:ws:live"
 
 
@@ -24,9 +26,11 @@ class RedisStore:
         self._sync_client: redis.Redis | None = None
         self._async_client: aioredis.Redis | None = None
         self.available: bool = False
+        self._last_sync_attempt: float = 0.0
 
     def connect_sync(self) -> bool:
         """Initialize sync Redis client; returns False if Redis is unreachable."""
+        self._last_sync_attempt = time.monotonic()
         try:
             client = redis.Redis.from_url(
                 self.redis_url,
@@ -43,40 +47,94 @@ class RedisStore:
             self.available = False
             return False
 
+    def _ensure_sync_client(self, min_retry_interval: float = 5.0) -> redis.Redis | None:
+        if self._sync_client is not None:
+            return self._sync_client
+        now = time.monotonic()
+        if self._last_sync_attempt == 0.0 or (now - self._last_sync_attempt) >= min_retry_interval:
+            self.connect_sync()
+        return self._sync_client
+
+    def ping_sync(self) -> bool:
+        """Probe Redis connectivity synchronously and update availability flag."""
+        client = self._ensure_sync_client(min_retry_interval=1.0)
+        if not client:
+            return False
+        try:
+            client.ping()
+            self.available = True
+            return True
+        except Exception:
+            self._sync_client = None
+            self.available = False
+            return False
+
     def load_aci_state(self, aci: MondrianACI) -> None:
         """Restore MondrianACI alpha & error deques from Redis if available."""
-        if not self._sync_client and not self.connect_sync():
+        client = self._ensure_sync_client()
+        if not client:
             return
-        assert self._sync_client is not None
         try:
-            raw = self._sync_client.get(ACI_STATE_KEY)
+            raw = client.get(ACI_STATE_KEY)
             if not raw:
                 return
             data = json.loads(raw)
-            for mode, alpha in data.get("alpha_by_mode", {}).items():
-                if mode in aci.alpha_by_mode:
-                    aci.alpha_by_mode[mode] = float(alpha)
-            for mode, errs in data.get("errors_by_mode", {}).items():
-                if mode in aci.errors_by_mode:
-                    aci.errors_by_mode[mode] = deque(
-                        [float(e) for e in errs],
-                        maxlen=aci.window_size,
-                    )
+            with aci._lock:
+                for mode, alpha in data.get("alpha_by_mode", {}).items():
+                    if mode in aci.alpha_by_mode:
+                        aci.alpha_by_mode[mode] = float(alpha)
+                for mode, errs in data.get("errors_by_mode", {}).items():
+                    if mode in aci.errors_by_mode:
+                        aci.errors_by_mode[mode] = deque(
+                            [float(e) for e in errs],
+                            maxlen=aci.window_size,
+                        )
         except Exception:
-            pass
+            self._sync_client = None
+            self.available = False
 
     def save_aci_state(self, aci: MondrianACI) -> None:
         """Persist MondrianACI alpha & error deques to Redis."""
-        if not self._sync_client:
+        client = self._ensure_sync_client()
+        if not client:
             return
         try:
-            payload = {
-                "alpha_by_mode": aci.alpha_by_mode,
-                "errors_by_mode": {k: list(v) for k, v in aci.errors_by_mode.items()},
-            }
-            self._sync_client.set(ACI_STATE_KEY, json.dumps(payload))
+            with aci._lock:
+                payload = {
+                    "alpha_by_mode": dict(aci.alpha_by_mode),
+                    "errors_by_mode": {k: list(v) for k, v in aci.errors_by_mode.items()},
+                }
+            client.set(ACI_STATE_KEY, json.dumps(payload))
         except Exception:
-            pass
+            self._sync_client = None
+            self.available = False
+
+    def get_demo_ambient_override(self) -> float | None:
+        """Read shared demo ambient heatwave override from Redis if available."""
+        client = self._ensure_sync_client()
+        if not client:
+            return None
+        try:
+            raw = client.get(DEMO_AMBIENT_KEY)
+            return float(raw) if raw is not None else None
+        except Exception:
+            self._sync_client = None
+            self.available = False
+            return None
+
+    def set_demo_ambient_override(self, value: float | None) -> None:
+        """Persist or clear shared demo ambient override in Redis."""
+        client = self._ensure_sync_client()
+        if not client:
+            return
+        try:
+            if value is None:
+                client.delete(DEMO_AMBIENT_KEY)
+            else:
+                client.set(DEMO_AMBIENT_KEY, str(float(value)))
+        except Exception:
+            self._sync_client = None
+            self.available = False
 
     async def get_async_client(self) -> aioredis.Redis | None:
         """Return connected async Redis client or None if unreachable."""
@@ -106,4 +164,6 @@ class RedisStore:
             await client.publish(WS_CHANNEL, json.dumps(message))
             return True
         except Exception:
+            self._async_client = None
+            self.available = False
             return False

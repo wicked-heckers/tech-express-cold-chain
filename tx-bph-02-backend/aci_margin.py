@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections import deque
 from dataclasses import dataclass
 
@@ -38,6 +39,7 @@ class MondrianACI:
         self.alpha_min = alpha_min
         self.alpha_max = alpha_max
         self.window_size = window_size
+        self._lock = threading.RLock()
 
         self.alpha_by_mode: dict[str, float] = {
             "ACTIVE_REEFER": alpha_target,
@@ -58,44 +60,43 @@ class MondrianACI:
         observed_error_hours: float | None = None,
     ) -> ACIMarginResult:
         """
-        Update alpha_{t+1} = clip(alpha_t + gamma * (alpha_target - 1[e_t > q_hat]), alpha_min, alpha_max)
-        and compute lower conformal bound rta_hours_low.
+        Update alpha_{t+1} when observed_error_hours is provided and compute
+        lower conformal bound rta_hours_low with instantaneous heat-stress adjustment.
         """
-        mode = operating_mode if operating_mode in self.errors_by_mode else "PASSIVE_SHIPPER"
-        errors = self.errors_by_mode[mode]
-        alpha_t = self.alpha_by_mode[mode]
+        with self._lock:
+            mode = operating_mode if operating_mode in self.errors_by_mode else "PASSIVE_SHIPPER"
+            errors = self.errors_by_mode[mode]
+            alpha_t = self.alpha_by_mode[mode]
 
-        # Empirical conformal quantile from rolling window
-        q_level = max(0.0, min(1.0, 1.0 - alpha_t))
-        q_hat = float(np.quantile(np.array(errors, dtype=float), q_level))
+            q_level = max(0.0, min(1.0, 1.0 - alpha_t))
+            q_hat = float(np.quantile(np.array(errors, dtype=float), q_level))
 
-        # Dynamic stress widening under extreme heatwave (>= 44C) or provided error
-        if observed_error_hours is None:
-            heat_shock_err = max(0.0, (t_amb_c - 38.0) * 0.45)
-            e_t = 0.8 + heat_shock_err
-        else:
-            e_t = max(0.0, observed_error_hours)
+            if observed_error_hours is not None:
+                e_t = max(0.0, observed_error_hours)
+                miscoverage = 1.0 if e_t > q_hat else 0.0
+                alpha_next = float(
+                    np.clip(
+                        alpha_t + self.gamma * (self.alpha_target - miscoverage),
+                        self.alpha_min,
+                        self.alpha_max,
+                    )
+                )
+                self.alpha_by_mode[mode] = alpha_next
+                errors.append(round(e_t, 3))
+                q_level_next = max(0.0, min(1.0, 1.0 - alpha_next))
+                q_hat = float(np.quantile(np.array(errors, dtype=float), q_level_next))
+            else:
+                alpha_next = alpha_t
 
-        miscoverage = 1.0 if e_t > q_hat else 0.0
-        alpha_next = float(
-            np.clip(
-                alpha_t + self.gamma * (self.alpha_target - miscoverage),
-                self.alpha_min,
-                self.alpha_max,
+            # Instantaneous heat-stress margin widening above 38C without polluting the window
+            heat_shock_margin = max(0.0, (t_amb_c - 38.0) * 0.45)
+            margin = q_hat + heat_shock_margin
+            rta_low = max(0.0, rta_hours_mean - delta_t_delay_hours - margin)
+
+            return ACIMarginResult(
+                operating_mode=mode,
+                alpha_t=round(alpha_next, 4),
+                quantile_margin_hours=round(margin, 2),
+                rta_hours_low=round(rta_low, 2),
+                coverage_target=round(1.0 - self.alpha_target, 3),
             )
-        )
-        self.alpha_by_mode[mode] = alpha_next
-        errors.append(round(e_t, 3))
-
-        # Recompute updated conformal margin with new alpha and latest error
-        q_level_next = max(0.0, min(1.0, 1.0 - alpha_next))
-        margin = float(np.quantile(np.array(errors, dtype=float), q_level_next))
-        rta_low = max(0.0, rta_hours_mean - delta_t_delay_hours - margin)
-
-        return ACIMarginResult(
-            operating_mode=mode,
-            alpha_t=round(alpha_next, 4),
-            quantile_margin_hours=round(margin, 2),
-            rta_hours_low=round(rta_low, 2),
-            coverage_target=round(1.0 - self.alpha_target, 3),
-        )

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import secrets
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -15,17 +16,19 @@ import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel, Field
-from sqlalchemy import select
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import select, text
 
 from aci_margin import MondrianACI
 from config import get_settings
 from database import (
+    acquire_batch_lock,
     alerts_log,
     create_dedup_alert,
     get_active_alerts,
     get_batch_manifest,
     get_batch_status,
+    get_batch_telemetry_rows,
     get_last_telemetry_point,
     get_latest_qp_signoff,
     get_session,
@@ -42,7 +45,7 @@ from database import (
 from ml_residual import FrozenResidualPredictor
 from physics_rta import estimate_vehicle_moving, run_stage1_physics
 from redis_store import RedisStore, WS_CHANNEL
-from rule_engine import compute_usp_mkt, evaluate_batch_state, get_molecule_profile
+from rule_engine import compute_time_weighted_mkt, compute_usp_mkt, evaluate_batch_state, get_molecule_profile
 
 BASE_DIR = Path(__file__).resolve().parent
 WEATHER_CACHE_PATH = BASE_DIR / "data" / "nh16_weather_cache.json"
@@ -112,9 +115,38 @@ async def _publish_ws(message: dict[str, Any]) -> None:
         await ws_manager.broadcast_local(message)
 
 
+_UNSAFE_DEFAULT_KEYS = {"", "tx-bph-02-dev-key", "tx-bph-02-qa-dev-key", "change-me-in-production"}
+
+
+def validate_production_config(cfg: Any) -> None:
+    """Fail closed at startup if ENV=production uses default secrets or wildcard CORS."""
+    if cfg.env.lower() != "production":
+        return
+    if cfg.device_api_key.strip() in _UNSAFE_DEFAULT_KEYS:
+        raise RuntimeError("Unsafe DEVICE_API_KEY in ENV=production; set a strong secret.")
+    if cfg.qa_api_key.strip() in _UNSAFE_DEFAULT_KEYS:
+        raise RuntimeError("Unsafe QA_API_KEY in ENV=production; set a strong secret.")
+    origins = [o.strip() for o in cfg.cors_allow_origins.split(",") if o.strip()]
+    if not origins or "*" in origins:
+        raise RuntimeError("Unsafe CORS_ALLOW_ORIGINS='*' in ENV=production; specify explicit origins.")
+
+
+def _build_cors_options(raw_origins: str) -> dict[str, Any]:
+    """Build CORS options without pairing wildcard origins with allow_credentials=True."""
+    origins = [o.strip() for o in raw_origins.split(",") if o.strip()] or ["*"]
+    is_wildcard = "*" in origins
+    return {
+        "allow_origins": origins,
+        "allow_credentials": not is_wildcard,
+        "allow_methods": ["GET", "POST", "OPTIONS"],
+        "allow_headers": ["Content-Type", "X-Device-Key", "X-QA-Key"],
+    }
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     """Initialize DB, verify frozen ML SHA-256, and restore Redis ACI state."""
+    validate_production_config(get_settings())
     init_db()
     ml_predictor.load_and_verify()
     redis_store.connect_sync()
@@ -138,59 +170,77 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-origins = [o.strip() for o in settings.cors_allow_origins.split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins or ["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    **_build_cors_options(settings.cors_allow_origins),
 )
+
+
+def _keys_match(provided: str | None, expected: str) -> bool:
+    """Constant-time comparison for API keys."""
+    return bool(provided) and bool(expected) and secrets.compare_digest(provided, expected)
 
 
 def verify_device_key(x_device_key: str | None = Header(default=None)) -> None:
     """Enforce X-Device-Key on telemetry ingestion in production."""
     cur = get_settings()
-    if cur.env.lower() == "production" and x_device_key != cur.device_api_key:
+    if cur.env.lower() == "production" and not _keys_match(x_device_key, cur.device_api_key):
         raise HTTPException(status_code=401, detail="Invalid or missing X-Device-Key.")
+
+
+def verify_qa_key(x_qa_key: str | None = Header(default=None)) -> None:
+    """Enforce X-QA-Key on QA dossier, manifest, and pre-dispatch endpoints in production."""
+    cur = get_settings()
+    if cur.env.lower() == "production" and not _keys_match(x_qa_key, cur.qa_api_key):
+        raise HTTPException(status_code=401, detail="Invalid or missing X-QA-Key.")
 
 
 class TelemetryPacket(BaseModel):
     """Exact Edge-to-Backend JSON telemetry contract."""
 
-    batch_id: str = Field(..., examples=["KOL-CTC-001"])
-    timestamp: str = Field(..., examples=["2026-04-22T14:30:05Z"])
-    air_temp: float
-    core_temp: float
-    fan_amps: float
+    batch_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$", examples=["KOL-CTC-001"])
+    timestamp: str = Field(..., max_length=64, examples=["2026-04-22T14:30:05Z"])
+    air_temp: float = Field(..., gt=-200.0, le=120.0, allow_inf_nan=False)
+    core_temp: float = Field(..., gt=-200.0, le=120.0, allow_inf_nan=False)
+    fan_amps: float = Field(..., ge=0.0, le=100.0, allow_inf_nan=False)
     door_open: int = Field(..., ge=0, le=1)
     light_exposed: int = Field(..., ge=0, le=1)
-    lat: float
-    lon: float
+    lat: float = Field(..., ge=-90.0, le=90.0, allow_inf_nan=False)
+    lon: float = Field(..., ge=-180.0, le=180.0, allow_inf_nan=False)
     is_offline_sync: bool = False
-    drug_name: str = "Trastuzumab"
+    drug_name: str = Field("Trastuzumab", max_length=64)
     packaging_tier: Literal["EPS_GEL", "VIP_PCM", "ACTIVE_REEFER"] = "ACTIVE_REEFER"
-    ambient_temp_c: float | None = None
-    solar_w_m2: float | None = None
+    ambient_temp_c: float | None = Field(default=None, gt=-80.0, le=80.0, allow_inf_nan=False)
+    solar_w_m2: float | None = Field(default=None, ge=0.0, le=2000.0, allow_inf_nan=False)
+
+    @field_validator("drug_name")
+    @classmethod
+    def _validate_drug_name(cls, v: str) -> str:
+        return get_molecule_profile(v).name
 
 
 class QPSignoffRequest(BaseModel):
     """EU GMP Annex 16 Qualified Person electronic sign-off payload."""
 
-    qp_name: str = Field(..., min_length=2)
-    qp_license_id: str = Field(..., min_length=3)
+    qp_name: str = Field(..., min_length=2, max_length=128)
+    qp_license_id: str = Field(..., min_length=3, max_length=64)
     decision: str = Field(..., pattern="^(RELEASED|QUARANTINED|DESTROY)$")
-    notes: str = ""
+    notes: str = Field(default="", max_length=2000)
 
 
 class BatchManifestRequest(BaseModel):
     """Pre-dispatch shipment manifest registration."""
 
-    batch_id: str = Field(..., min_length=2)
-    drug_name: str = "Trastuzumab"
+    batch_id: str = Field(..., min_length=2, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
+    drug_name: str = Field("Trastuzumab", max_length=64)
     packaging_tier: Literal["EPS_GEL", "VIP_PCM", "ACTIVE_REEFER"] = "ACTIVE_REEFER"
-    origin: str = "Kolkata"
-    destination: str = "Cuttack"
+    origin: str = Field("Kolkata", min_length=1, max_length=64)
+    destination: str = Field("Cuttack", min_length=1, max_length=64)
+
+    @field_validator("drug_name")
+    @classmethod
+    def _validate_drug_name(cls, v: str) -> str:
+        return get_molecule_profile(v).name
 
 
 def _parse_iso_ts(ts: str) -> datetime:
@@ -201,23 +251,143 @@ def _parse_iso_ts(ts: str) -> datetime:
     return dt
 
 
+def _recompute_chronological_state(
+    session: Any,
+    batch_id: str,
+    drug_name: str,
+    packaging_tier: str,
+    t_amb: float,
+    solar: float,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Recompute batch_status and active alerts in chronological timestamp order."""
+    rows = get_batch_telemetry_rows(session, batch_id)
+    ordered = sorted(rows, key=lambda r: (_parse_iso_ts(str(r["timestamp"])), int(r["id"])))
+
+    # Mark existing active alerts resolved before replaying the canonical timeline
+    for active in get_active_alerts(session, batch_id):
+        resolve_alert(session, batch_id, active["alert_type"])
+
+    cur_state: dict[str, Any] | None = None
+    prev_row: dict[str, Any] | None = None
+    prev_ts: datetime | None = None
+    rolling_readings: list[tuple[float, float]] = []
+    created_alerts: list[dict[str, Any]] = []
+
+    for row in ordered:
+        row_ts = _parse_iso_ts(str(row["timestamp"]))
+        hour_of_day = float(row_ts.hour)
+        if prev_ts is not None:
+            dt_hours = max(0.0, (row_ts - prev_ts).total_seconds() / 3600.0)
+            step_dt_min = max(0.05, (row_ts - prev_ts).total_seconds() / 60.0)
+        else:
+            dt_hours = 0.05 / 60.0
+            step_dt_min = 0.05
+
+        vehicle_moving = estimate_vehicle_moving(
+            prev_lat=float(prev_row["lat"]) if prev_row else None,
+            prev_lon=float(prev_row["lon"]) if prev_row else None,
+            lat=float(row["lat"]),
+            lon=float(row["lon"]),
+            dt_hours=dt_hours,
+            default_moving=True,
+        )
+        ml_res = ml_predictor.predict(
+            t_amb_c=t_amb,
+            solar_w_m2=solar,
+            hour_of_day=hour_of_day,
+            lat=float(row["lat"]),
+            lon=float(row["lon"]),
+            fan_amps=float(row["fan_amps"]),
+            door_open=int(row["door_open"]),
+            packaging_tier=packaging_tier,
+        )
+        phys_res = run_stage1_physics(
+            air_temp=float(row["air_temp"]),
+            core_temp=float(row["core_temp"]),
+            fan_amps=float(row["fan_amps"]),
+            door_open=int(row["door_open"]),
+            light_exposed=int(row["light_exposed"]),
+            t_amb_c=t_amb,
+            solar_w_m2=solar,
+            packaging_tier=packaging_tier,
+            delta_k_asset=ml_res.delta_k_asset,
+            vehicle_moving=vehicle_moving,
+        )
+        aci_res = aci_engine.update_and_bound(
+            operating_mode=phys_res.operating_mode,
+            rta_hours_mean=phys_res.rta_hours_mean,
+            delta_t_delay_hours=ml_res.delta_t_delay_hours,
+            t_amb_c=t_amb,
+        )
+        rolling_readings.append((float(row["core_temp"]), step_dt_min))
+        if len(rolling_readings) > 1440:
+            rolling_readings.pop(0)
+        rolling_mkt_c = compute_time_weighted_mkt(rolling_readings)
+
+        cur_state, alerts_to_create, alerts_to_resolve = evaluate_batch_state(
+            batch_id=batch_id,
+            drug_name=drug_name,
+            packaging_tier=packaging_tier,
+            core_temp=float(row["core_temp"]),
+            air_temp=float(row["air_temp"]),
+            regime_class=phys_res.regime_class,
+            rta_hours_mean=phys_res.rta_hours_mean,
+            rta_hours_low=aci_res.rta_hours_low,
+            rolling_mkt_c=rolling_mkt_c,
+            prev_state=cur_state,
+            dt_min=step_dt_min,
+            lat=float(row["lat"]),
+            lon=float(row["lon"]),
+            shap_reason=ml_res.shap_reason,
+        )
+        cur_state["latest_packet_timestamp"] = str(row["timestamp"])
+
+        for alert_type in alerts_to_resolve:
+            resolve_alert(session, batch_id, alert_type)
+        for alert in alerts_to_create:
+            inserted = create_dedup_alert(
+                session=session,
+                batch_id=batch_id,
+                alert_type=alert["alert_type"],
+                message_en=alert["message_en"],
+                message_od=alert["message_od"],
+                message_hi=alert["message_hi"],
+                shap_reason=alert["shap_reason"],
+                created_at=str(row["timestamp"]),
+            )
+            if inserted:
+                created_alerts.append(inserted)
+
+        prev_row = row
+        prev_ts = row_ts
+
+    assert cur_state is not None
+    redis_store.save_aci_state(aci_engine)
+    saved_status = upsert_batch_status(session, cur_state)
+    return saved_status, created_alerts
+
+
 def _process_packet_sync(
     packet: TelemetryPacket,
-    dt_min: float = 0.05,
+    dt_min: float | None = None,
 ) -> dict[str, Any]:
     """Execute the 4-stage pipeline synchronously for a single telemetry packet."""
     t_start = time.perf_counter()
 
     ts_dt = _parse_iso_ts(packet.timestamp)
     hour_of_day = float(ts_dt.hour)
+    shared_override = redis_store.get_demo_ambient_override()
+    effective_override = shared_override if shared_override is not None else demo_ambient_override_c
     t_amb = (
         packet.ambient_temp_c
         if packet.ambient_temp_c is not None
-        else (demo_ambient_override_c if demo_ambient_override_c is not None else 38.0)
+        else (effective_override if effective_override is not None else 38.0)
     )
     solar = packet.solar_w_m2 if packet.solar_w_m2 is not None else (750.0 if 8 <= hour_of_day <= 17 else 0.0)
+    redis_store.load_aci_state(aci_engine)
 
     with get_session() as session:
+        acquire_batch_lock(session, packet.batch_id)
         prev_state = get_batch_status(session, packet.batch_id)
         manifest = get_batch_manifest(session, packet.batch_id) if prev_state is None else None
         last_pt = get_last_telemetry_point(session, packet.batch_id)
@@ -232,15 +402,24 @@ def _process_packet_sync(
             else (manifest["packaging_tier"] if manifest else packet.packaging_tier)
         )
 
+        latest_ts_str = (
+            prev_state.get("latest_packet_timestamp")
+            if prev_state and prev_state.get("latest_packet_timestamp")
+            else (str(last_pt["timestamp"]) if last_pt and last_pt.get("timestamp") else None)
+        )
+        latest_dt = _parse_iso_ts(latest_ts_str) if latest_ts_str else None
+        is_out_of_order = latest_dt is not None and ts_dt < latest_dt
+
         prev_lat = float(last_pt["lat"]) if last_pt else None
         prev_lon = float(last_pt["lon"]) if last_pt else None
-        dt_hours = dt_min / 60.0
-        if last_pt and last_pt.get("timestamp"):
-            try:
-                prev_dt = _parse_iso_ts(str(last_pt["timestamp"]))
-                dt_hours = max(0.0, (ts_dt - prev_dt).total_seconds() / 3600.0)
-            except Exception:
-                pass
+        effective_dt_min = dt_min if dt_min is not None else 0.05
+        dt_hours = effective_dt_min / 60.0
+        if not is_out_of_order and latest_dt is not None:
+            elapsed_min = max(0.05, (ts_dt - latest_dt).total_seconds() / 60.0)
+            if dt_min is None:
+                effective_dt_min = elapsed_min
+            dt_hours = max(0.0, (ts_dt - latest_dt).total_seconds() / 3600.0)
+
         vehicle_moving = estimate_vehicle_moving(
             prev_lat=prev_lat,
             prev_lon=prev_lon,
@@ -292,52 +471,70 @@ def _process_packet_sync(
             regime_class=phys_res.regime_class,
         )
 
-        # Compute rolling USP <1079.2> MKT over recent 120 core_temp readings
-        temp_rows = session.execute(
-            select(telemetry_logs.c.core_temp)
-            .where(telemetry_logs.c.batch_id == packet.batch_id)
-            .order_by(telemetry_logs.c.id.desc())
-            .limit(120)
-        ).scalars().all()
-        rolling_mkt_c = compute_usp_mkt([float(t) for t in temp_rows])
-
-        # Stage 4: Molecule TOR state machine, MKT trap, LSFO & multilingual alerts
-        new_status, alerts_to_create, alerts_to_resolve = evaluate_batch_state(
-            batch_id=packet.batch_id,
-            drug_name=drug_name,
-            packaging_tier=packaging_tier,
-            core_temp=packet.core_temp,
-            air_temp=packet.air_temp,
-            regime_class=phys_res.regime_class,
-            rta_hours_mean=phys_res.rta_hours_mean,
-            rta_hours_low=aci_res.rta_hours_low,
-            rolling_mkt_c=rolling_mkt_c,
-            prev_state=prev_state,
-            dt_min=dt_min,
-            lat=packet.lat,
-            lon=packet.lon,
-            shap_reason=ml_res.shap_reason,
-        )
-
-        saved_status = upsert_batch_status(session, new_status)
-
-        for alert_type in alerts_to_resolve:
-            resolve_alert(session, packet.batch_id, alert_type)
-
-        created_alerts: list[dict[str, Any]] = []
-        for alert in alerts_to_create:
-            inserted = create_dedup_alert(
+        if is_out_of_order:
+            saved_status, created_alerts = _recompute_chronological_state(
                 session=session,
                 batch_id=packet.batch_id,
-                alert_type=alert["alert_type"],
-                message_en=alert["message_en"],
-                message_od=alert["message_od"],
-                message_hi=alert["message_hi"],
-                shap_reason=alert["shap_reason"],
-                created_at=packet.timestamp,
+                drug_name=drug_name,
+                packaging_tier=packaging_tier,
+                t_amb=t_amb,
+                solar=solar,
             )
-            if inserted:
-                created_alerts.append(inserted)
+        else:
+            # Compute time-weighted rolling USP <1079.2> MKT over up to 1440 chronological readings
+            temp_rows = session.execute(
+                select(telemetry_logs.c.core_temp, telemetry_logs.c.timestamp)
+                .where(telemetry_logs.c.batch_id == packet.batch_id)
+                .order_by(telemetry_logs.c.id.desc())
+                .limit(1440)
+            ).all()
+            ordered_pts = sorted(temp_rows, key=lambda r: _parse_iso_ts(str(r[1])))
+            weighted_readings: list[tuple[float, float]] = []
+            prev_mkt_ts: datetime | None = None
+            for core_val, ts_val in ordered_pts:
+                cur_mkt_ts = _parse_iso_ts(str(ts_val))
+                wt = max(0.05, (cur_mkt_ts - prev_mkt_ts).total_seconds() / 60.0) if prev_mkt_ts else 0.05
+                weighted_readings.append((float(core_val), wt))
+                prev_mkt_ts = cur_mkt_ts
+            rolling_mkt_c = compute_time_weighted_mkt(weighted_readings)
+
+            # Stage 4: Molecule TOR state machine, MKT trap, LSFO & multilingual alerts
+            new_status, alerts_to_create, alerts_to_resolve = evaluate_batch_state(
+                batch_id=packet.batch_id,
+                drug_name=drug_name,
+                packaging_tier=packaging_tier,
+                core_temp=packet.core_temp,
+                air_temp=packet.air_temp,
+                regime_class=phys_res.regime_class,
+                rta_hours_mean=phys_res.rta_hours_mean,
+                rta_hours_low=aci_res.rta_hours_low,
+                rolling_mkt_c=rolling_mkt_c,
+                prev_state=prev_state,
+                dt_min=effective_dt_min,
+                lat=packet.lat,
+                lon=packet.lon,
+                shap_reason=ml_res.shap_reason,
+            )
+            new_status["latest_packet_timestamp"] = packet.timestamp
+            saved_status = upsert_batch_status(session, new_status)
+
+            for alert_type in alerts_to_resolve:
+                resolve_alert(session, packet.batch_id, alert_type)
+
+            created_alerts = []
+            for alert in alerts_to_create:
+                inserted = create_dedup_alert(
+                    session=session,
+                    batch_id=packet.batch_id,
+                    alert_type=alert["alert_type"],
+                    message_en=alert["message_en"],
+                    message_od=alert["message_od"],
+                    message_hi=alert["message_hi"],
+                    shap_reason=alert["shap_reason"],
+                    created_at=packet.timestamp,
+                )
+                if inserted:
+                    created_alerts.append(inserted)
 
         active_alerts = get_active_alerts(session, packet.batch_id)
 
@@ -382,18 +579,28 @@ def get_public_config() -> dict[str, Any]:
 
 @app.get("/health")
 def health_check() -> dict[str, Any]:
-    """Health check reporting DB, Redis, and frozen ML SHA-256 verification status."""
+    """Health check probing DB, Redis, and frozen ML SHA-256 verification status."""
     cur = get_settings()
+    db_ok = False
+    try:
+        with get_session() as session:
+            session.execute(text("SELECT 1"))
+            db_ok = True
+    except Exception:
+        db_ok = False
+    redis_ok = redis_store.ping_sync()
+    shared_override = redis_store.get_demo_ambient_override()
     return {
-        "status": "ok",
+        "status": "ok" if db_ok else "degraded",
         "env": cur.env,
-        "redis_connected": redis_store.available,
+        "db_connected": db_ok,
+        "redis_connected": redis_ok,
         "model_sha256": ml_predictor.sha256,
-        "heatwave_override_c": demo_ambient_override_c,
+        "heatwave_override_c": shared_override if shared_override is not None else demo_ambient_override_c,
     }
 
 
-@app.post("/batches")
+@app.post("/batches", dependencies=[Depends(verify_qa_key)])
 def register_batch(req: BatchManifestRequest) -> dict[str, Any]:
     """Pre-register a shipment's molecule and packaging tier before ESP32 telemetry arrives."""
     with get_session() as session:
@@ -411,7 +618,7 @@ def register_batch(req: BatchManifestRequest) -> dict[str, Any]:
 @app.post("/telemetry", dependencies=[Depends(verify_device_key)])
 async def ingest_telemetry(packet: TelemetryPacket) -> dict[str, Any]:
     """Ingest a single 3-second ESP32 telemetry packet and broadcast over WebSocket."""
-    result = _process_packet_sync(packet, dt_min=0.05)
+    result = await asyncio.to_thread(_process_packet_sync, packet, None)
     await _publish_ws(
         {
             "event": "telemetry_update",
@@ -423,29 +630,26 @@ async def ingest_telemetry(packet: TelemetryPacket) -> dict[str, Any]:
     return result
 
 
+def _process_batch_sync(sorted_packets: list[TelemetryPacket]) -> tuple[dict[str, Any], dict[str, Any]]:
+    last_result: dict[str, Any] | None = None
+    batch_statuses: dict[str, Any] = {}
+    for pkt in sorted_packets:
+        last_result = _process_packet_sync(pkt, dt_min=None)
+        batch_statuses[pkt.batch_id] = last_result["batch_status"]
+    assert last_result is not None
+    return last_result, batch_statuses
+
+
 @app.post("/telemetry/batch", dependencies=[Depends(verify_device_key)])
 async def ingest_telemetry_batch(packets: list[TelemetryPacket]) -> dict[str, Any]:
     """Replay LittleFS offline dead-zone queue chronologically per batch_id."""
     if not packets:
         raise HTTPException(status_code=400, detail="Batch packet list cannot be empty.")
+    if len(packets) > 1000:
+        raise HTTPException(status_code=413, detail="Batch size exceeds maximum 1000 packets.")
 
     sorted_packets = sorted(packets, key=lambda p: _parse_iso_ts(p.timestamp))
-    last_result: dict[str, Any] | None = None
-    prev_ts_by_batch: dict[str, datetime] = {}
-    batch_statuses: dict[str, Any] = {}
-
-    for pkt in sorted_packets:
-        cur_ts = _parse_iso_ts(pkt.timestamp)
-        prev_ts = prev_ts_by_batch.get(pkt.batch_id)
-        if prev_ts is not None:
-            delta_min = max(0.05, min(60.0, (cur_ts - prev_ts).total_seconds() / 60.0))
-        else:
-            delta_min = 0.05
-        prev_ts_by_batch[pkt.batch_id] = cur_ts
-        last_result = _process_packet_sync(pkt, dt_min=delta_min)
-        batch_statuses[pkt.batch_id] = last_result["batch_status"]
-
-    assert last_result is not None
+    last_result, batch_statuses = await asyncio.to_thread(_process_batch_sync, sorted_packets)
     await _publish_ws(
         {
             "event": "offline_batch_replay",
@@ -477,7 +681,10 @@ async def _fetch_nh16_weather(lat: float = 20.4625, lon: float = 85.8830) -> tup
             resp = await client.get(url)
             resp.raise_for_status()
             data = resp.json()
-            if "hourly" in data and "temperature_2m" in data["hourly"]:
+            hourly = data.get("hourly") or {}
+            temps = [v for v in (hourly.get("temperature_2m") or []) if v is not None]
+            solars = [v for v in (hourly.get("shortwave_radiation") or []) if v is not None]
+            if temps and solars:
                 return data, "open_meteo_live"
     except Exception:
         pass
@@ -544,16 +751,16 @@ async def _fetch_route_eta(
     return 10.5, 440.0, "nh16_static_baseline"
 
 
-@app.get("/pre-dispatch")
+@app.get("/pre-dispatch", dependencies=[Depends(verify_qa_key)])
 async def pre_dispatch_gate(
-    corridor: str = Query("NH16"),
-    drug: str = Query("Trastuzumab"),
+    corridor: str = Query("NH16", max_length=64),
+    drug: str = Query("Trastuzumab", max_length=64),
     packaging: str = Query("EPS_GEL"),
     heatwave_demo: bool = Query(False),
-    origin_lat: float = Query(22.5726),
-    origin_lon: float = Query(88.3639),
-    dest_lat: float = Query(20.4625),
-    dest_lon: float = Query(85.8830),
+    origin_lat: float = Query(22.5726, ge=-90.0, le=90.0),
+    origin_lon: float = Query(88.3639, ge=-180.0, le=180.0),
+    dest_lat: float = Query(20.4625, ge=-90.0, le=90.0),
+    dest_lon: float = Query(85.8830, ge=-180.0, le=180.0),
 ) -> dict[str, Any]:
     """Pre-dispatch thermal, OSRM/Mapbox routing & conformal gating along NH-16."""
     if packaging not in VALID_PACKAGING_TIERS:
@@ -567,13 +774,16 @@ async def pre_dispatch_gate(
         _fetch_route_eta(origin_lat, origin_lon, dest_lat, dest_lon),
     )
 
-    hourly = weather_data["hourly"]
-    temps = hourly["temperature_2m"][:24]
-    solars = hourly["shortwave_radiation"][:24]
+    hourly = weather_data.get("hourly") or {}
+    temps = [float(v) for v in (hourly.get("temperature_2m") or [])[:24] if v is not None]
+    solars = [float(v) for v in (hourly.get("shortwave_radiation") or [])[:24] if v is not None]
 
-    peak_amb_c = 46.0 if heatwave_demo else float(max(temps))
-    peak_solar = float(max(solars))
-    profile = get_molecule_profile(drug)
+    peak_amb_c = 46.0 if heatwave_demo else (max(temps) if temps else 42.0)
+    peak_solar = max(solars) if solars else 900.0
+    try:
+        profile = get_molecule_profile(drug)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     ml_res = ml_predictor.predict(
         t_amb_c=peak_amb_c,
@@ -597,8 +807,8 @@ async def pre_dispatch_gate(
         delta_k_asset=ml_res.delta_k_asset,
     )
 
-    probe_aci = MondrianACI()
-    aci_res = probe_aci.update_and_bound(
+    redis_store.load_aci_state(aci_engine)
+    aci_res = aci_engine.update_and_bound(
         operating_mode=phys_res.operating_mode,
         rta_hours_mean=phys_res.rta_hours_mean,
         delta_t_delay_hours=ml_res.delta_t_delay_hours,
@@ -615,12 +825,20 @@ async def pre_dispatch_gate(
     )
     recommended_packaging = packaging
     if not dispatch_allowed:
-        recommended_packaging = "VIP_PCM"
-        recommendation = (
-            f"BLOCKED ({packaging}): RTA_low ({aci_res.rta_hours_low:.1f}h) < "
-            f"RTT_high + 6h ({safety_required_h:.1f}h) at {peak_amb_c:.1f}C. "
-            f"Upgrade to 60-hour VIP_PCM shipper or shift departure to overnight window (21:00-05:00 IST)."
-        )
+        if packaging == "EPS_GEL":
+            recommended_packaging = "VIP_PCM"
+            recommendation = (
+                f"BLOCKED ({packaging}): RTA_low ({aci_res.rta_hours_low:.1f}h) < "
+                f"RTT_high + 6h ({safety_required_h:.1f}h) at {peak_amb_c:.1f}C. "
+                f"Upgrade to 60-hour VIP_PCM shipper or shift departure to overnight window (21:00-05:00 IST)."
+            )
+        else:
+            recommended_packaging = "OVERNIGHT_ACTIVE_REEFER"
+            recommendation = (
+                f"BLOCKED ({packaging}): RTA_low ({aci_res.rta_hours_low:.1f}h) < "
+                f"RTT_high + 6h ({safety_required_h:.1f}h) at {peak_amb_c:.1f}C. "
+                f"Shift departure to overnight window (21:00-05:00 IST) or stage relay cooling at GDP hub."
+            )
 
     return {
         "corridor": corridor,
@@ -649,7 +867,7 @@ async def pre_dispatch_gate(
 @app.post("/demo/trigger/{scenario}")
 async def trigger_demo_scenario(
     scenario: str,
-    batch_id: str = Query("KOL-CTC-001"),
+    batch_id: str = Query("KOL-CTC-001", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$"),
     drug_name: str = Query("Trastuzumab"),
 ) -> dict[str, Any]:
     """One-click software stress controls (disabled when ALLOW_DEMO_ENDPOINTS=false)."""
@@ -658,10 +876,16 @@ async def trigger_demo_scenario(
     if not get_settings().allow_demo_endpoints:
         raise HTTPException(status_code=403, detail="Demo endpoints are disabled in production.")
 
+    try:
+        drug_name = get_molecule_profile(drug_name).name
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     now = datetime.now(timezone.utc)
 
     if scenario == "reset_batch":
         demo_ambient_override_c = None
+        redis_store.set_demo_ambient_override(None)
         with get_session() as session:
             reset_batch_data(session, batch_id)
         await _publish_ws({"event": "batch_reset", "batch_id": batch_id})
@@ -754,6 +978,7 @@ async def trigger_demo_scenario(
 
     if scenario == "heatwave_46c":
         demo_ambient_override_c = 46.0
+        redis_store.set_demo_ambient_override(46.0)
         pkt = TelemetryPacket(
             batch_id=batch_id,
             timestamp=now.isoformat(),
@@ -775,6 +1000,20 @@ async def trigger_demo_scenario(
         status_code=404,
         detail=f"Unknown demo scenario '{scenario}'. Valid: freeze_mkt_trap, compressor_kill, door_open_15m, heatwave_46c, reset_batch",
     )
+
+
+def _compute_dossier_payload_hash(dossier_data: dict[str, Any]) -> str:
+    """Compute canonical SHA-256 over all clinical/ALCOA+/ML sections of an audit dossier."""
+    canonical_payload = {
+        "batch_summary": dossier_data["batch_summary"],
+        "alcoa_hash_chain": dossier_data["alcoa_hash_chain"],
+        "frozen_ml_integrity": dossier_data["frozen_ml_integrity"],
+        "usp_mkt_vs_biological_rules": dossier_data["usp_mkt_vs_biological_rules"],
+        "alerts_history": dossier_data["alerts_history"],
+    }
+    return hashlib.sha256(
+        json.dumps(canonical_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
 
 
 def _build_audit_dossier(batch_id: str) -> dict[str, Any]:
@@ -818,39 +1057,7 @@ def _build_audit_dossier(batch_id: str) -> dict[str, Any]:
     mkt_c = float(batch["rolling_mkt_c"])
     mkt_trap_detected = (min_core is not None and min_core < 0.0 and 2.0 <= mkt_c <= 8.0)
 
-    signoff_block = (
-        {
-            "recommended_disposition": batch["release_lane"],
-            "lsfo_routing": batch["lsfo_priority"],
-            "requires_human_qp_signature": batch["release_lane"] != "ZERO_TOUCH",
-            "qp_name": latest_signoff["qp_name"],
-            "qp_license_id": latest_signoff["qp_license_id"],
-            "decision": latest_signoff["decision"],
-            "dossier_sha256": latest_signoff["dossier_sha256"],
-            "signed_at": latest_signoff["signed_at"],
-        }
-        if latest_signoff
-        else {
-            "recommended_disposition": batch["release_lane"],
-            "lsfo_routing": batch["lsfo_priority"],
-            "requires_human_qp_signature": batch["release_lane"] != "ZERO_TOUCH",
-            "qp_name": None,
-            "qp_license_id": None,
-            "decision": "PENDING_QP_REVIEW" if batch["release_lane"] != "ZERO_TOUCH" else "AUTO_ELIGIBLE",
-            "signed_at": None,
-        }
-    )
-
-    return {
-        "dossier_version": "ALCOA+-2.0",
-        "generated_at": datetime.now(timezone.utc).isoformat(),
-        "regulatory_framework": [
-            "CDSCO Revised Schedule M",
-            "CDSCO Draft GSDP",
-            "USP <1079.2> Mean Kinetic Temperature",
-            "EU GMP Draft Annex 22 (Static Frozen AI)",
-            "EU GMP Annex 16 (QP Certification)",
-        ],
+    core_data = {
         "batch_summary": batch,
         "alcoa_hash_chain": chain_check,
         "frozen_ml_integrity": {
@@ -867,23 +1074,69 @@ def _build_audit_dossier(batch_id: str) -> dict[str, Any]:
             "offline_synced_packets": offline_count,
         },
         "alerts_history": [dict(a) for a in alerts],
+    }
+    current_dossier_hash = _compute_dossier_payload_hash(core_data)
+
+    signoff_block = (
+        {
+            "recommended_disposition": batch["release_lane"],
+            "lsfo_routing": batch["lsfo_priority"],
+            "requires_human_qp_signature": batch["release_lane"] != "ZERO_TOUCH",
+            "qp_name": latest_signoff["qp_name"],
+            "qp_license_id": latest_signoff["qp_license_id"],
+            "decision": latest_signoff["decision"],
+            "dossier_sha256": latest_signoff["dossier_sha256"],
+            "current_dossier_sha256": current_dossier_hash,
+            "signature_valid_for_current_state": (
+                latest_signoff["dossier_sha256"] == current_dossier_hash
+            ),
+            "signed_at": latest_signoff["signed_at"],
+        }
+        if latest_signoff
+        else {
+            "recommended_disposition": batch["release_lane"],
+            "lsfo_routing": batch["lsfo_priority"],
+            "requires_human_qp_signature": batch["release_lane"] != "ZERO_TOUCH",
+            "qp_name": None,
+            "qp_license_id": None,
+            "decision": "PENDING_QP_REVIEW" if batch["release_lane"] != "ZERO_TOUCH" else "AUTO_ELIGIBLE",
+            "current_dossier_sha256": current_dossier_hash,
+            "signature_valid_for_current_state": False,
+            "signed_at": None,
+        }
+    )
+
+    return {
+        "dossier_version": "ALCOA+-2.0",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "regulatory_framework": [
+            "CDSCO Revised Schedule M",
+            "CDSCO Draft GSDP",
+            "USP <1079.2> Mean Kinetic Temperature",
+            "EU GMP Draft Annex 22 (Static Frozen AI)",
+            "EU GMP Annex 16 (QP Certification)",
+        ],
+        **core_data,
         "qa_qp_signoff_block": signoff_block,
     }
 
 
-@app.get("/audit-dossier/{batch_id}")
+@app.get("/audit-dossier/{batch_id}", dependencies=[Depends(verify_qa_key)])
 def export_audit_dossier(batch_id: str) -> dict[str, Any]:
     """Export ALCOA+-compliant QA release/quarantine dossier."""
     return _build_audit_dossier(batch_id)
 
 
-@app.post("/audit-dossier/{batch_id}/sign")
+@app.post("/audit-dossier/{batch_id}/sign", dependencies=[Depends(verify_qa_key)])
 def sign_audit_dossier(batch_id: str, req: QPSignoffRequest) -> dict[str, Any]:
     """Record an immutable EU GMP Annex 16 QP electronic signature."""
     dossier = _build_audit_dossier(batch_id)
-    dossier_hash = hashlib.sha256(
-        json.dumps(dossier["alcoa_hash_chain"], sort_keys=True).encode("utf-8")
-    ).hexdigest()
+    if req.decision == "RELEASED" and dossier["batch_summary"]["release_lane"] == "QUARANTINE_LOCKOUT":
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot certify RELEASED on a batch locked on QUARANTINE_LOCKOUT.",
+        )
+    dossier_hash = _compute_dossier_payload_hash(dossier)
     with get_session() as session:
         signoff = record_qp_signoff(
             session=session,
@@ -900,6 +1153,12 @@ def sign_audit_dossier(batch_id: str, req: QPSignoffRequest) -> dict[str, Any]:
 @app.websocket("/ws/live")
 async def websocket_live(websocket: WebSocket) -> None:
     """Push real-time batch_status, telemetry, and multilingual alerts to UI."""
+    cur = get_settings()
+    if cur.env.lower() == "production":
+        token = websocket.headers.get("x-qa-key") or websocket.query_params.get("token")
+        if not _keys_match(token, cur.qa_api_key):
+            await websocket.close(code=1008)
+            return
     await ws_manager.connect(websocket)
     try:
         while True:

@@ -6,6 +6,8 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
+from physics_rta import haversine_km
+
 # USP <1079.2> Mean Kinetic Temperature constants
 DELTA_H_J_PER_MOL = 83144.0  # 83.144 kJ/mol
 GAS_CONSTANT_J_PER_MOL_K = 8.3144626
@@ -100,34 +102,43 @@ MOLECULE_PROFILES: dict[str, MoleculeProfile] = {
 
 
 def get_molecule_profile(drug_name: str) -> MoleculeProfile:
-    """Return profile for a drug name (case-insensitive fallback to Trastuzumab)."""
+    """Return profile for a drug name (case-insensitive); fail closed on unknown biologics."""
+    cleaned = drug_name.strip()
     for key, profile in MOLECULE_PROFILES.items():
-        if key.lower() == drug_name.strip().lower():
+        if key.lower() == cleaned.lower():
             return profile
-    return MOLECULE_PROFILES["Trastuzumab"]
+    raise ValueError(f"Unknown biologic '{drug_name}'. Supported: {sorted(MOLECULE_PROFILES)}")
 
 
-def compute_usp_mkt(temps_c: list[float]) -> float:
-    """Compute USP <1079.2> Arrhenius Mean Kinetic Temperature in Celsius."""
-    if not temps_c:
+def compute_time_weighted_mkt(readings: list[tuple[float, float]]) -> float:
+    """Compute time-weighted USP <1079.2> Arrhenius Mean Kinetic Temperature in Celsius."""
+    if not readings:
         return 5.0
     ea_over_r = DELTA_H_J_PER_MOL / GAS_CONSTANT_J_PER_MOL_K
-    exp_terms = []
-    for t in temps_c:
-        kelvin = t + KELVIN_OFFSET
+    weighted_sum = 0.0
+    total_weight = 0.0
+    for temp_c, weight in readings:
+        kelvin = temp_c + KELVIN_OFFSET
         if kelvin <= 0.0:
-            raise ValueError(f"Temperature {t}C is at or below absolute zero.")
-        exp_terms.append(math.exp(-ea_over_r / kelvin))
-    mean_exp = sum(exp_terms) / len(exp_terms)
+            raise ValueError(f"Temperature {temp_c}C is at or below absolute zero.")
+        w = max(0.01, float(weight))
+        weighted_sum += w * math.exp(-ea_over_r / kelvin)
+        total_weight += w
+    mean_exp = weighted_sum / total_weight
     mkt_kelvin = ea_over_r / (-math.log(mean_exp))
     return round(mkt_kelvin - KELVIN_OFFSET, 2)
 
 
+def compute_usp_mkt(temps_c: list[float]) -> float:
+    """Compute USP <1079.2> Arrhenius Mean Kinetic Temperature for equally spaced readings."""
+    return compute_time_weighted_mkt([(t, 1.0) for t in temps_c])
+
+
 def nearest_gdp_hub(lat: float, lon: float) -> dict[str, Any]:
-    """Return nearest GDP-licensed CFA rescue hub using Euclidean degree distance."""
+    """Return nearest GDP-licensed CFA rescue hub using great-circle Haversine distance."""
     return min(
         GDP_RESCUE_HUBS,
-        key=lambda h: (h["lat"] - lat) ** 2 + (h["lon"] - lon) ** 2,
+        key=lambda h: haversine_km(lat, lon, float(h["lat"]), float(h["lon"])),
     )
 
 
@@ -258,6 +269,24 @@ def build_multilingual_alert(
             "shap_reason": shap_reason,
         }
 
+    if alert_type == "LIGHT_TAMPER":
+        return {
+            "alert_type": alert_type,
+            "message_en": (
+                f"TAMPER ALERT [{batch_id}]: Light exposure detected inside sealed container "
+                f"(door_open=0, core {core_temp:.1f}C). Inspect tamper seal."
+            ),
+            "message_od": (
+                f"ଟ୍ୟାମ୍ପର୍ ସତର୍କତା [{batch_id}]: ବନ୍ଦ ବାକ୍ସ ଭିତରେ ଆଲୋକ ଚିହ୍ନଟ ହୋଇଛି "
+                f"(କୋର୍ {core_temp:.1f}C)। ସିଲ୍ ଯାଞ୍ଚ କରନ୍ତୁ।"
+            ),
+            "message_hi": (
+                f"छेड़छाड़ अलर्ट [{batch_id}]: बंद कंटेनर के अंदर रोशनी पाई गई "
+                f"(कोर {core_temp:.1f}C)। सील की जांच करें।"
+            ),
+            "shap_reason": shap_reason,
+        }
+
     # TOR_EXCURSION_ACTIVE or LOW_RTA_RESCUE
     return {
         "alert_type": alert_type,
@@ -322,6 +351,8 @@ def evaluate_batch_state(
         release_lane = "QUARANTINE_LOCKOUT"
         lsfo_priority = "HOLD_QUARANTINE"
         if sensor_fault:
+            alerts_to_resolve.append("TOR_EXCURSION_ACTIVE")
+            alerts_to_resolve.append("LOW_RTA_RESCUE")
             alerts_to_create.append(
                 build_multilingual_alert(
                     "SENSOR_FAULT",
@@ -337,6 +368,8 @@ def evaluate_batch_state(
                 )
             )
         elif core_temp < profile.freeze_limit_c:
+            alerts_to_resolve.append("TOR_EXCURSION_ACTIVE")
+            alerts_to_resolve.append("LOW_RTA_RESCUE")
             alerts_to_create.append(
                 build_multilingual_alert(
                     "HARD_FREEZE_LOCKOUT",
@@ -351,6 +384,8 @@ def evaluate_batch_state(
                     f"core_temp={core_temp:.2f}C < {profile.freeze_limit_c}C (MKT={rolling_mkt_c:.2f}C)",
                 )
             )
+        else:
+            alerts_to_resolve.extend(["TOR_EXCURSION_ACTIVE", "LOW_RTA_RESCUE"])
     else:
         # Check TOR excursion (core_temp > 8.0C)
         if core_temp > profile.max_temp_c:
@@ -359,6 +394,7 @@ def evaluate_batch_state(
                 status = "QUARANTINED"
                 release_lane = "QUARANTINE_LOCKOUT"
                 lsfo_priority = "HOLD_QUARANTINE"
+                alerts_to_resolve.extend(["TOR_EXCURSION_ACTIVE", "LOW_RTA_RESCUE"])
                 alerts_to_create.append(
                     build_multilingual_alert(
                         "TOR_EXHAUSTED_LOCKOUT",
@@ -378,6 +414,7 @@ def evaluate_batch_state(
                 status = "SAFE" if rta_hours_low >= 6.0 else "WARNING"
                 release_lane = "HUMAN_QA_HOLD"
                 lsfo_priority = "HIGH_TURNOVER_URBAN"
+                alerts_to_resolve.append("LOW_RTA_RESCUE")
                 alerts_to_create.append(
                     build_multilingual_alert(
                         "TOR_EXCURSION_ACTIVE",
@@ -410,8 +447,26 @@ def evaluate_batch_state(
                 release_lane = "ZERO_TOUCH" if status == "SAFE" else "HUMAN_QA_HOLD"
                 lsfo_priority = "STANDARD" if status == "SAFE" else "HIGH_TURNOVER_URBAN"
 
+            if rta_hours_low < 6.0 and regime_class not in {"COMPRESSOR_KILL", "PROBE_GAMING", "LIGHT_TAMPER"}:
+                alerts_to_create.append(
+                    build_multilingual_alert(
+                        "LOW_RTA_RESCUE",
+                        batch_id,
+                        profile.name,
+                        core_temp,
+                        air_temp,
+                        tor_remaining,
+                        rta_hours_low,
+                        lat,
+                        lon,
+                        shap_reason,
+                    )
+                )
+            else:
+                alerts_to_resolve.append("LOW_RTA_RESCUE")
+
     # Regime-specific alerts (non-locking operational / tamper)
-    if regime_class == "COMPRESSOR_KILL":
+    if regime_class == "COMPRESSOR_KILL" and status != "QUARANTINED":
         if status == "SAFE":
             status = "WARNING"
         if release_lane == "ZERO_TOUCH":
@@ -427,16 +482,16 @@ def evaluate_batch_state(
                 rta_hours_low,
                 lat,
                 lon,
-                "fan_amps<0.1A while door_open=0",
+                "fan_amps<0.1A while moving & door_open=0",
             )
         )
     else:
         alerts_to_resolve.append("COMPRESSOR_KILL")
 
-    if regime_class == "PROBE_GAMING":
+    if regime_class == "PROBE_GAMING" and status != "QUARANTINED":
         if status == "SAFE":
             status = "WARNING"
-        release_lane = "HUMAN_QA_HOLD" if release_lane != "QUARANTINE_LOCKOUT" else release_lane
+        release_lane = "HUMAN_QA_HOLD"
         alerts_to_create.append(
             build_multilingual_alert(
                 "PROBE_GAMING",
@@ -454,7 +509,29 @@ def evaluate_batch_state(
     else:
         alerts_to_resolve.append("PROBE_GAMING")
 
-    if regime_class == "DOOR_OPEN_OPS":
+    if regime_class == "LIGHT_TAMPER" and status != "QUARANTINED":
+        if status == "SAFE":
+            status = "WARNING"
+        if release_lane == "ZERO_TOUCH":
+            release_lane = "HUMAN_QA_HOLD"
+        alerts_to_create.append(
+            build_multilingual_alert(
+                "LIGHT_TAMPER",
+                batch_id,
+                profile.name,
+                core_temp,
+                air_temp,
+                tor_remaining,
+                rta_hours_low,
+                lat,
+                lon,
+                "light_exposed=1 while door_open=0",
+            )
+        )
+    else:
+        alerts_to_resolve.append("LIGHT_TAMPER")
+
+    if regime_class == "DOOR_OPEN_OPS" and status != "QUARANTINED":
         alerts_to_create.append(
             build_multilingual_alert(
                 "DOOR_OPEN_OPS",
@@ -466,7 +543,7 @@ def evaluate_batch_state(
                 rta_hours_low,
                 lat,
                 lon,
-                "door_open=1, air_temp>12C, core_temp<8C (cargo safe)",
+                "door_open=1 (cargo monitored)",
             )
         )
     else:
