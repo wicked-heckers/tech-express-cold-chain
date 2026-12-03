@@ -178,9 +178,8 @@ describe('AppStateContext (src/context/AppStateContext.tsx)', () => {
     expect(warmDossier?.status).toBe('PENDING_QA');
     expect(warmDossier?.freezeLocked).toBe(false);
     expect(warmDossier?.lsfoEligible).toBe(true);
-    expect(warmDossier?.lsfoRoutingText).toMatch(/Warm TOR/i);
-    expect(warmDossier?.lsfoRoutingText).toMatch(
-      /Tata Medical Center Kolkata \/ AHPGIC Cuttack/,
+    expect(warmDossier?.lsfoRoutingText).toBe(
+      'Within Validated TOR → Prioritize LSFO Dispatch to Tata Medical Center Kolkata / AHPGIC Cuttack',
     );
 
     // Freeze-locked escalation (new QA dossier for SHP-NH16-001 after ice_pack_freeze)

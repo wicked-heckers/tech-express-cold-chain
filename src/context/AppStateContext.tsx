@@ -123,7 +123,8 @@ function buildLsfoRouting(
   if (biologic.lsfoEligibleWarm && torConsumedPct < 100) {
     return {
       lsfoEligible: true,
-      lsfoRoutingText: `LSFO Eligible (Warm TOR ${torConsumedPct}% / ${biologic.torBudgetHours}h envelope) → Route to Tata Medical Center Kolkata / AHPGIC Cuttack`,
+      lsfoRoutingText:
+        'Within Validated TOR → Prioritize LSFO Dispatch to Tata Medical Center Kolkata / AHPGIC Cuttack',
     };
   }
 
