@@ -1,12 +1,20 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import App from './App';
 import { cn } from './lib/cn';
 
 describe('TX-BPH-02 BioShield East workspace smoke test', () => {
-  it('renders the TX-BPH-02 BioShield East shell root', () => {
-    render(<App />);
+  it('renders the TX-BPH-02 BioShield East shell root', async () => {
+    render(<App initialMode="REPLAY" />);
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/pending quarantine/i)).toBeInTheDocument();
+    });
+
     expect(screen.getByText(/TX-BPH-02 BioShield East/i)).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: /Live Control Tower/i }),
+    ).toBeInTheDocument();
   });
 
   it('merges conditional and conflicting Tailwind classes via cn', () => {

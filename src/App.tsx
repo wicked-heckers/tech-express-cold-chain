@@ -1,39 +1,110 @@
-import { cn } from './lib/cn';
+import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-dom';
+import type { AppMode } from './api/types';
+import { AppShell } from './components/layout/AppShell';
+import { AppStateProvider } from './context/AppStateContext';
+
+interface RoutePlaceholderProps {
+  eyebrow: string;
+  title: string;
+  description: string;
+}
+
+function RoutePlaceholder({ eyebrow, title, description }: RoutePlaceholderProps) {
+  return (
+    <section className="max-w-4xl rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
+      <p className="text-xs font-mono uppercase tracking-wider text-emerald-700">
+        {eyebrow}
+      </p>
+      <h1 className="mt-1 text-xl font-semibold tracking-tight text-slate-950">
+        {title}
+      </h1>
+      <p className="mt-2 text-sm text-slate-600">{description}</p>
+    </section>
+  );
+}
+
+function SimulatorPlaceholder() {
+  const { id } = useParams<{ id: string }>();
+  return (
+    <RoutePlaceholder
+      eyebrow={`Shipment Telemetry :: ${id ?? 'SHP-NH16-001'}`}
+      title="Red-Team Simulator"
+      description="Two-node enthalpy twin, anti-tamper hardware signals, and fault-injection stress controls mount here."
+    />
+  );
+}
 
 /**
- * Minimal bootstrap shell root for TX-BPH-02 BioShield East.
+ * Application route tree wrapped inside the persistent {@link AppShell}.
+ * Exported separately so tests can mount it inside a `MemoryRouter`.
  */
-export function App() {
+export function AppRoutes() {
   return (
-    <div className="min-h-screen flex bg-slate-50 text-slate-900">
-      <aside className="w-64 shrink-0 bg-slate-950 text-slate-100 border-r border-slate-800 p-5 flex flex-col justify-between">
-        <div>
-          <p className="text-xs font-mono uppercase tracking-widest text-emerald-500">
-            Control Tower
-          </p>
-          <h1 className="mt-1 text-base font-semibold tracking-tight text-white">
-            TX-BPH-02 BioShield East
-          </h1>
-        </div>
-        <div className="text-xs text-slate-400 font-mono tabular-telemetry">
-          SYS_INIT :: READY
-        </div>
-      </aside>
+    <Routes>
+      <Route element={<AppShell />}>
+        <Route
+          path="/"
+          element={
+            <RoutePlaceholder
+              eyebrow="Eastern India Corridor Telemetry"
+              title="Live Control Tower"
+              description="Active biologic corridor map, KPI ribbon, and live NH-16 / NH-19 / NH-12-27 shipment queue mount here."
+            />
+          }
+        />
+        <Route
+          path="/pre-dispatch"
+          element={
+            <RoutePlaceholder
+              eyebrow="Thermal Gatekeeper"
+              title="T-24h Pre-Dispatch Gate"
+              description="Packaging tier selector, 24-hour Open-Meteo departure heat-load forecast, and dispatch release gate mount here."
+            />
+          }
+        />
+        <Route path="/shipments/:id" element={<SimulatorPlaceholder />} />
+        <Route
+          path="/qa-audit"
+          element={
+            <RoutePlaceholder
+              eyebrow="EU Annex 16 / 21 CFR Part 11"
+              title="QA Disposition & GxP Audit Trail"
+              description="Lane 1 zero-touch release queue, Lane 2 mandatory quarantine holds, and SHA-256 ALCOA+ audit chain mount here."
+            />
+          }
+        />
+        <Route
+          path="/analytics"
+          element={
+            <RoutePlaceholder
+              eyebrow="Clinical & Financial Governance"
+              title="Unit Economics & ROI"
+              description="Modeled spoilage prevention, residual loss vs. black-box ML benchmarks, and corridor unit economics mount here."
+            />
+          }
+        />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Route>
+    </Routes>
+  );
+}
 
-      <main className={cn('flex-1 p-8 clinical-grid')}>
-        <div className="max-w-3xl rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-          <p className="text-xs font-mono uppercase tracking-wider text-slate-500">
-            Biologic Cold Chain Failure Risk Prediction
-          </p>
-          <h2 className="mt-1 text-xl font-semibold text-slate-950">
-            Workspace Initialized
-          </h2>
-          <p className="mt-2 text-sm text-slate-600">
-            Eastern India cold chain telemetry shell is ready for route, biologic, and GxP modules.
-          </p>
-        </div>
-      </main>
-    </div>
+/** Props for {@link App}. */
+export interface AppProps {
+  /** Optional starting telemetry mode (`'LIVE'` or `'REPLAY'`). */
+  initialMode?: AppMode;
+}
+
+/**
+ * Root application component providing global control-tower state and routing.
+ */
+export function App({ initialMode = 'LIVE' }: AppProps) {
+  return (
+    <AppStateProvider initialMode={initialMode}>
+      <BrowserRouter>
+        <AppRoutes />
+      </BrowserRouter>
+    </AppStateProvider>
   );
 }
 
