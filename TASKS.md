@@ -8,7 +8,7 @@
 ---
 
 ## Phase 1: Project Scaffolding, Design System & Core Domain Data
-- [ ] **Task 1.1:** Initialize Vite + React 18 + TypeScript + Tailwind v4 + Vitest workspace, fonts (`IBM Plex Sans` & `JetBrains Mono`), design tokens (`src/index.css`), `.env` / `.env.example`, and `src/lib/cn.ts`
+- [x] **Task 1.1:** Initialize Vite + React 18 + TypeScript + Tailwind v4 + Vitest workspace, fonts (`IBM Plex Sans` & `JetBrains Mono`), design tokens (`src/index.css`), `.env` / `.env.example`, and `src/lib/cn.ts` — *Done (`8a10bbe`, reviewed & approved)*
 - [ ] **Task 1.2:** Define TypeScript schemas (`src/api/types.ts`) and 7-biologic state machine (`src/data/biologics.ts`) with unit tests
 - [ ] **Task 1.3:** Build Eastern India GeoJSON corridors & hazards (`src/data/corridors.ts`), offline `src/data/replaySnapshots.json`, and `public/sample_alcoa_report.pdf` with unit tests
 
