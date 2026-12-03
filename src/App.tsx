@@ -6,26 +6,7 @@ import { ControlTowerPage } from './pages/ControlTowerPage';
 import { PreDispatchGatePage } from './pages/PreDispatchGatePage';
 import { QaAuditPage } from './pages/QaAuditPage';
 import { ShipmentSimulatorPage } from './pages/ShipmentSimulatorPage';
-
-interface RoutePlaceholderProps {
-  eyebrow: string;
-  title: string;
-  description: string;
-}
-
-function RoutePlaceholder({ eyebrow, title, description }: RoutePlaceholderProps) {
-  return (
-    <section className="max-w-4xl rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-      <p className="text-xs font-mono uppercase tracking-wider text-emerald-700">
-        {eyebrow}
-      </p>
-      <h1 className="mt-1 text-xl font-semibold tracking-tight text-slate-950">
-        {title}
-      </h1>
-      <p className="mt-2 text-sm text-slate-600">{description}</p>
-    </section>
-  );
-}
+import { UnitEconomicsPage } from './pages/UnitEconomicsPage';
 
 /**
  * Application route tree wrapped inside the persistent {@link AppShell}.
@@ -39,16 +20,7 @@ export function AppRoutes() {
         <Route path="/pre-dispatch" element={<PreDispatchGatePage />} />
         <Route path="/shipments/:id" element={<ShipmentSimulatorPage />} />
         <Route path="/qa-audit" element={<QaAuditPage />} />
-        <Route
-          path="/analytics"
-          element={
-            <RoutePlaceholder
-              eyebrow="Clinical & Financial Governance"
-              title="Unit Economics & ROI"
-              description="Modeled spoilage prevention, residual loss vs. black-box ML benchmarks, and corridor unit economics mount here."
-            />
-          }
-        />
+        <Route path="/analytics" element={<UnitEconomicsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

@@ -135,6 +135,28 @@ describe('TX-BPH-02 BioShield East workspace smoke test', () => {
     expect(screen.getByText('CHAIN INTEGRITY VERIFIED')).toBeInTheDocument();
   });
 
+  it('renders UnitEconomicsPage on /analytics route', async () => {
+    render(
+      <AppStateProvider initialMode="REPLAY">
+        <MemoryRouter initialEntries={['/analytics']}>
+          <AppRoutes />
+        </MemoryRouter>
+      </AppStateProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/pending quarantine/i)).toBeInTheDocument();
+    });
+
+    expect(
+      screen.getByRole('heading', { name: /Unit Economics & ROI/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId('unit-economics-breakdown-panel'),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/78\.5% alert fatigue reduction/i)).toBeInTheDocument();
+  });
+
   it('merges conditional and conflicting Tailwind classes via cn', () => {
     const isLocked = true;
     const isSafe = false;
