@@ -8,6 +8,8 @@ import {
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as apiClient from '../../api/client';
+import type { QaDossier } from '../../api/types';
+import { QaSignOffModal } from '../../components/qa/QaSignOffModal';
 import { AppStateProvider, useAppState } from '../../context/AppStateContext';
 import { QaAuditPage } from '../QaAuditPage';
 
@@ -323,5 +325,147 @@ describe('QaAuditPage', () => {
     expect(
       screen.getByRole('button', { name: /Human QA Electronic Sign-Off/i }),
     ).toBeDisabled();
+  });
+
+  it('keeps an empty lane tab active without snapping back when clicked', async () => {
+    const lane2OnlyDossier: QaDossier = {
+      shipmentId: 'SHP-NH16-007',
+      lotId: 'LOT-ADA-2026-389',
+      biologicId: 'adalimumab',
+      biologicName: 'Adalimumab',
+      corridorId: 'NH-16',
+      lane: 'MANDATORY_QUARANTINE_HOLD',
+      status: 'PENDING_QA',
+      nablCertId: 'NABL-TC-6408-KOL',
+      nablExpiry: '2027-02-28',
+      nablValid: true,
+      freezeLocked: false,
+      torConsumedPct: 28,
+      uspMktC: 6.12,
+      lsfoEligible: true,
+      lsfoRoutingText:
+        'LSFO Eligible (Warm TOR 28% / 336h envelope) → Route to Tata Medical Center Kolkata / AHPGIC Cuttack',
+      chainIntegrityVerified: true,
+      hashChain: [
+        {
+          index: 0,
+          timestampIst: '2026-05-14 08:00 IST',
+          eventType: 'PRE_DISPATCH_GATE',
+          summary: 'Dispatched on NH-16.',
+          prevHash: '0'.repeat(64),
+          sha256Hash: 'a'.repeat(64),
+        },
+      ],
+    };
+    vi.spyOn(apiClient, 'getQaQueue').mockResolvedValue([lane2OnlyDossier]);
+
+    await renderQaAuditPage();
+
+    const lane1Tab = screen.getByRole('tab', {
+      name: /Lane 1 — Deterministic Zero-Touch Released/i,
+    });
+    const lane2Tab = screen.getByRole('tab', {
+      name: /Lane 2 — Mandatory Quarantine Hold/i,
+    });
+
+    expect(lane2Tab).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.click(lane1Tab);
+
+    expect(lane1Tab).toHaveAttribute('aria-selected', 'true');
+    expect(lane2Tab).toHaveAttribute('aria-selected', 'false');
+    expect(
+      screen.getByText(/No batch dossiers currently queued in this lane\./i),
+    ).toBeInTheDocument();
+  });
+
+  it('preserves typed QA Officer Name and Justification Note when dossier object reference updates while modal is open', () => {
+    const baseDossier: QaDossier = {
+      shipmentId: 'SHP-NH16-007',
+      lotId: 'LOT-ADA-2026-389',
+      biologicId: 'adalimumab',
+      biologicName: 'Adalimumab',
+      corridorId: 'NH-16',
+      lane: 'MANDATORY_QUARANTINE_HOLD',
+      status: 'PENDING_QA',
+      nablCertId: 'NABL-TC-6408-KOL',
+      nablExpiry: '2027-02-28',
+      nablValid: true,
+      freezeLocked: false,
+      torConsumedPct: 28,
+      uspMktC: 6.12,
+      lsfoEligible: true,
+      lsfoRoutingText: 'LSFO Eligible',
+      chainIntegrityVerified: true,
+      hashChain: [],
+    };
+
+    const { rerender } = render(
+      <QaSignOffModal
+        dossier={baseDossier}
+        isOpen
+        onClose={() => {}}
+        onSubmit={() => {}}
+      />,
+    );
+
+    const nameInput = screen.getByLabelText(/QA Officer Name/i);
+    const noteInput = screen.getByLabelText(/Mandatory Justification Note/i);
+
+    fireEvent.change(nameInput, { target: { value: 'Dr. Ananya Sen (QP)' } });
+    fireEvent.change(noteInput, {
+      target: { value: 'Warm TOR verified within 336h stability window.' },
+    });
+
+    // Simulate async hash entry update while modal remains open on same shipmentId
+    const updatedDossierWithHash: QaDossier = {
+      ...baseDossier,
+      hashChain: [
+        {
+          index: 0,
+          timestampIst: '2026-05-14 08:00 IST',
+          eventType: 'LSFO_QA_QUARANTINE_HOLD',
+          summary: 'Genesis chain sealed',
+          prevHash: '0'.repeat(64),
+          sha256Hash: 'b'.repeat(64),
+        },
+      ],
+    };
+
+    rerender(
+      <QaSignOffModal
+        dossier={updatedDossierWithHash}
+        isOpen
+        onClose={() => {}}
+        onSubmit={() => {}}
+      />,
+    );
+
+    expect(screen.getByLabelText(/QA Officer Name/i)).toHaveValue(
+      'Dr. Ananya Sen (QP)',
+    );
+    expect(screen.getByLabelText(/Mandatory Justification Note/i)).toHaveValue(
+      'Warm TOR verified within 336h stability window.',
+    );
+
+    // If freezeLocked flips to true while open, disposition flips to REJECT_DESTROY without wiping typed inputs
+    rerender(
+      <QaSignOffModal
+        dossier={{ ...updatedDossierWithHash, freezeLocked: true }}
+        isOpen
+        onClose={() => {}}
+        onSubmit={() => {}}
+      />,
+    );
+
+    expect(screen.getByLabelText(/QA Officer Name/i)).toHaveValue(
+      'Dr. Ananya Sen (QP)',
+    );
+    expect(screen.getByLabelText(/Mandatory Justification Note/i)).toHaveValue(
+      'Warm TOR verified within 336h stability window.',
+    );
+    expect(
+      screen.getByRole('radio', { name: /Reject & Destroy/i }),
+    ).toBeChecked();
   });
 });

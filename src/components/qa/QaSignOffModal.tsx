@@ -44,6 +44,8 @@ export function QaSignOffModal({
   const officerInputId = useId();
   const noteInputId = useId();
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const latestDossierRef = useRef(dossier);
+  latestDossierRef.current = dossier;
 
   const [qaOfficerName, setQaOfficerName] = useState('');
   const [disposition, setDisposition] = useState<DispositionOption>(() =>
@@ -58,7 +60,7 @@ export function QaSignOffModal({
       return;
     }
     setQaOfficerName('');
-    setDisposition(resolveInitialDisposition(dossier));
+    setDisposition(resolveInitialDisposition(latestDossierRef.current));
     setJustification('');
     setValidationError(null);
     setIsSubmitting(false);
@@ -67,7 +69,13 @@ export function QaSignOffModal({
       nameInputRef.current?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [isOpen, dossier]);
+  }, [isOpen, dossier.shipmentId]);
+
+  useEffect(() => {
+    if (isOpen && dossier.freezeLocked) {
+      setDisposition('REJECT_DESTROY');
+    }
+  }, [isOpen, dossier.freezeLocked]);
 
   useEffect(() => {
     if (!isOpen) {

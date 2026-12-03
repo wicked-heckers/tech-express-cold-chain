@@ -134,12 +134,16 @@ export function QaAuditPage() {
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [copiedHashKey, setCopiedHashKey] = useState<string | null>(null);
 
+  const prevQueueLengthRef = useRef<number>(qaQueue.length);
   const prevActiveShipmentIdRef = useRef<string>(activeShipmentId);
   const prevLane2HasActiveRef = useRef<boolean>(
     lane2Items.some((item) => item.shipmentId === activeShipmentId),
   );
 
   useEffect(() => {
+    const prevQueueLength = prevQueueLengthRef.current;
+    prevQueueLengthRef.current = qaQueue.length;
+
     if (qaQueue.length === 0) {
       return;
     }
@@ -161,11 +165,12 @@ export function QaAuditPage() {
       return;
     }
 
-    const selectedExists =
+    const justHydrated = prevQueueLength === 0;
+    const selectedRemoved =
       selectedShipmentId !== null &&
-      qaQueue.some((item) => item.shipmentId === selectedShipmentId);
+      !qaQueue.some((item) => item.shipmentId === selectedShipmentId);
 
-    if (!selectedExists) {
+    if (justHydrated || selectedRemoved) {
       setSelection(resolveInitialSelection(qaQueue, activeShipmentId));
     }
   }, [qaQueue, lane2Items, activeShipmentId, selectedShipmentId]);
@@ -236,8 +241,11 @@ export function QaAuditPage() {
   };
 
   const handleCopyHash = async (key: string, hash: string) => {
+    if (!navigator.clipboard?.writeText) {
+      return;
+    }
     try {
-      await navigator.clipboard?.writeText(hash);
+      await navigator.clipboard.writeText(hash);
       setCopiedHashKey(key);
       setTimeout(() => {
         setCopiedHashKey((prev) => (prev === key ? null : prev));
