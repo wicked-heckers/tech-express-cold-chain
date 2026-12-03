@@ -1,15 +1,10 @@
-<<<<<<< HEAD
+# Frontend Build & Dependencies
 node_modules/
 dist/
 dist-ssr/
 *.local
-.env
-.env.*
-!.env.example
 .superpowers/
-.DS_Store
-Thumbs.db
-=======
+
 # Environment & Secrets (never commit real API keys or DB passwords)
 .env
 .env.*
@@ -38,4 +33,3 @@ __pycache__/
 Thumbs.db
 .vscode/
 .idea/
->>>>>>> d90c0165cc5904cd6a93bb536c034efe63350bed

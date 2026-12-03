@@ -850,9 +850,9 @@
       "opsBanner": {
         "severity": "amber",
         "title": "THERMAL BUFFER WATCH — NH-16 HEATWAVE CORRIDOR",
-        "detail": "RTA 14.3h below 24h buffer target; continuous ACI monitoring active."
+        "detail": "RTA 14.3h below 24.0h transit + buffer target; continuous ACI monitoring active."
       },
-      "uspMktC": 4.46,
+      "uspMktC": 4.7,
       "uspMktPass": true,
       "hardFreezeLockout": false,
       "telemetrySeries": [
@@ -955,25 +955,25 @@
         {
           "timeLabel": "18:00",
           "hourOffset": 12,
-          "evapAirC": 6.45,
-          "glycolCoreC": 4.82,
+          "evapAirC": 6.43,
+          "glycolCoreC": 4.81,
           "rearDoorZoneC": 6.95,
           "roofSolAirC": 42.4
         },
         {
           "timeLabel": "19:00",
           "hourOffset": 13,
-          "evapAirC": 5.95,
-          "glycolCoreC": 4.79,
-          "rearDoorZoneC": 6.62,
-          "roofSolAirC": 38.9
+          "evapAirC": 6.45,
+          "glycolCoreC": 4.82,
+          "rearDoorZoneC": 6.82,
+          "roofSolAirC": 39.8
         }
       ],
       "antiTamper": {
         "compressorCurrentA": 11.2,
         "compressorNote": "11.2 A nominal draw",
         "doorLightState": "CLOSED / DARK",
-        "physicsResidualCPerHr": 0.4,
+        "physicsResidualCPerHr": 0.9,
         "offlineFlashSynced": 142,
         "offlineFlashTotal": 142,
         "offlineFlashGaps": 0,
@@ -1070,10 +1070,10 @@
       "activeScenario": "reset",
       "opsBanner": {
         "severity": "emerald",
-        "title": "NOMINAL COLD-CHAIN OPERATION",
-        "detail": "All 3 thermal zones inside 2–8°C envelope; compressor current 11.2 A."
+        "title": "NOMINAL COLD-CHAIN OPERATION — NH-19 CHOTA NAGPUR",
+        "detail": "All 3 thermal zones inside 2–8°C envelope (42.1h RTA low); compressor current 11.2 A."
       },
-      "uspMktC": 4.46,
+      "uspMktC": 4.23,
       "uspMktPass": true,
       "hardFreezeLockout": false,
       "telemetrySeries": [
@@ -1088,106 +1088,106 @@
         {
           "timeLabel": "07:00",
           "hourOffset": 1,
-          "evapAirC": 4.02,
-          "glycolCoreC": 4.24,
+          "evapAirC": 3.92,
+          "glycolCoreC": 4.2,
           "rearDoorZoneC": 5.3,
           "roofSolAirC": 36.8
         },
         {
           "timeLabel": "08:00",
           "hourOffset": 2,
-          "evapAirC": 4.18,
-          "glycolCoreC": 4.29,
+          "evapAirC": 3.97,
+          "glycolCoreC": 4.22,
           "rearDoorZoneC": 5.65,
           "roofSolAirC": 40.4
         },
         {
           "timeLabel": "09:00",
           "hourOffset": 3,
-          "evapAirC": 4.45,
-          "glycolCoreC": 4.34,
+          "evapAirC": 4.14,
+          "glycolCoreC": 4.23,
           "rearDoorZoneC": 6.02,
           "roofSolAirC": 44.1
         },
         {
           "timeLabel": "10:00",
           "hourOffset": 4,
-          "evapAirC": 4.72,
-          "glycolCoreC": 4.4,
+          "evapAirC": 4.3,
+          "glycolCoreC": 4.26,
           "rearDoorZoneC": 6.38,
           "roofSolAirC": 47.6
         },
         {
           "timeLabel": "11:00",
           "hourOffset": 5,
-          "evapAirC": 5.05,
-          "glycolCoreC": 4.46,
+          "evapAirC": 4.53,
+          "glycolCoreC": 4.28,
           "rearDoorZoneC": 6.72,
           "roofSolAirC": 50.2
         },
         {
           "timeLabel": "12:00",
           "hourOffset": 6,
-          "evapAirC": 5.4,
-          "glycolCoreC": 4.53,
+          "evapAirC": 4.78,
+          "glycolCoreC": 4.31,
           "rearDoorZoneC": 7.04,
           "roofSolAirC": 51.8
         },
         {
           "timeLabel": "13:00",
           "hourOffset": 7,
-          "evapAirC": 5.78,
-          "glycolCoreC": 4.6,
+          "evapAirC": 5.05,
+          "glycolCoreC": 4.35,
           "rearDoorZoneC": 7.28,
           "roofSolAirC": 52
         },
         {
           "timeLabel": "14:00",
           "hourOffset": 8,
-          "evapAirC": 6.05,
-          "glycolCoreC": 4.68,
+          "evapAirC": 5.22,
+          "glycolCoreC": 4.39,
           "rearDoorZoneC": 7.45,
           "roofSolAirC": 51.4
         },
         {
           "timeLabel": "15:00",
           "hourOffset": 9,
-          "evapAirC": 6.22,
-          "glycolCoreC": 4.74,
+          "evapAirC": 5.29,
+          "glycolCoreC": 4.41,
           "rearDoorZoneC": 7.36,
           "roofSolAirC": 49.8
         },
         {
           "timeLabel": "16:00",
           "hourOffset": 10,
-          "evapAirC": 6.35,
-          "glycolCoreC": 4.78,
+          "evapAirC": 5.31,
+          "glycolCoreC": 4.42,
           "rearDoorZoneC": 7.21,
           "roofSolAirC": 47.5
         },
         {
           "timeLabel": "17:00",
           "hourOffset": 11,
-          "evapAirC": 6.41,
-          "glycolCoreC": 4.8,
+          "evapAirC": 5.27,
+          "glycolCoreC": 4.4,
           "rearDoorZoneC": 7.1,
           "roofSolAirC": 45.2
         },
         {
           "timeLabel": "18:00",
           "hourOffset": 12,
-          "evapAirC": 6.45,
-          "glycolCoreC": 4.82,
+          "evapAirC": 5.18,
+          "glycolCoreC": 4.38,
           "rearDoorZoneC": 6.95,
           "roofSolAirC": 42.4
         },
         {
           "timeLabel": "19:00",
           "hourOffset": 13,
-          "evapAirC": 5.95,
-          "glycolCoreC": 4.79,
-          "rearDoorZoneC": 6.62,
-          "roofSolAirC": 38.9
+          "evapAirC": 5.1,
+          "glycolCoreC": 4.35,
+          "rearDoorZoneC": 6.82,
+          "roofSolAirC": 39.8
         }
       ],
       "antiTamper": {
@@ -1202,13 +1202,13 @@
         "torConsumedPct": 6
       },
       "driverAlert": {
-        "nearestGdpHub": "Cuttack Pharma CFA",
-        "distanceKm": 18,
-        "excludedWarning": "Potato stores excluded (Hooghly 2–4°C, 90–95% RH tuber vaults = GDP violation)",
+        "nearestGdpHub": "Patna Pharma CFA",
+        "distanceKm": 24,
+        "excludedWarning": "Potato stores excluded (unvalidated 2–4°C, 90–95% RH tuber vaults = GDP violation)",
         "messages": {
-          "odia": "ସତର୍କତା: କମ୍ପ୍ରେସର ତ୍ରୁଟି ଚିହ୍ନଟ ହୋଇଛି। ୧୮ କି.ମି. ଦୂର କଟକ ଫାର୍ମା CFA (୨–୮°C GDP) କୁ ଗାଡ଼ି ନିଅନ୍ତୁ। ଆଳୁ ଶୀତଳ ଭଣ୍ଡାର ବର୍ଜନ କରନ୍ତୁ।",
-          "bengali": "সতর্কতা: রিফার কম্প্রেসর ত্রুটি ধরা পড়েছে। ১৮ কিমি দূরে কটক ফার্মা CFA (২–৮°C GDP) হাব-এ ডাইভার্ট করুন। আলু হিমাগার সম্পূর্ণ নিষিদ্ধ।",
-          "hindi": "चेतावनी: रीफर कंप्रेसर विफलता दर्ज हुई है। 18 किमी दूर कटक फार्मा CFA (2–8°C GDP केंद्र) की ओर मोड़ें। आलू कोल्ड स्टोरेज प्रतिबंधित हैं।"
+          "odia": "ସତର୍କତା: NH-19 ରୁଟ୍ ନିରୀକ୍ଷଣ ସକ୍ରିୟ। ଆବଶ୍ୟକ ହେଲେ ୨୪ କି.ମି. ଦୂର ପାଟନା ଫାର୍ମା CFA (୨–୮°C GDP) କୁ ଡାଇଭର୍ଟ କରନ୍ତୁ। ଆଳୁ ଶୀତଳ ଭଣ୍ଡାର ବର୍ଜନ କରନ୍ତୁ।",
+          "bengali": "সতর্কতা: NH-19 রুট পর্যবেক্ষণ সক্রিয়। প্রয়োজনে ২৪ কিমি দূরে পাটনা ফার্মা CFA (২–৮°C GDP) হাব-এ ডাইভার্ট করুন। আলু হিমাগার সম্পূর্ণ নিষিদ্ধ।",
+          "hindi": "चेतावनी: NH-19 मार्ग निगरानी सक्रिय है। आवश्यकता होने पर 24 किमी दूर पटना फार्मा CFA (2–8°C GDP केंद्र) की ओर मोड़ें। आलू कोल्ड स्टोरेज प्रतिबंधित हैं।"
         }
       },
       "aci": {
@@ -1216,8 +1216,8 @@
         "aciCoveragePct": 89.3,
         "gamma": 0.03,
         "rtaIntervalHours": [
-          13.1,
-          16.4
+          39.8,
+          46.2
         ],
         "heatwaveActive": false,
         "series": [
@@ -1291,10 +1291,10 @@
       "activeScenario": "reset",
       "opsBanner": {
         "severity": "emerald",
-        "title": "NOMINAL COLD-CHAIN OPERATION",
-        "detail": "All 3 thermal zones inside 2–8°C envelope; compressor current 11.2 A."
+        "title": "NOMINAL COLD-CHAIN OPERATION — NH-12 / NH-27 NORTHEAST",
+        "detail": "VIP + +5°C PCM holding 55.8h RTA low across Malda–Siliguri; compressor current 11.2 A."
       },
-      "uspMktC": 4.46,
+      "uspMktC": 4.06,
       "uspMktPass": true,
       "hardFreezeLockout": false,
       "telemetrySeries": [
@@ -1309,106 +1309,106 @@
         {
           "timeLabel": "07:00",
           "hourOffset": 1,
-          "evapAirC": 4.02,
-          "glycolCoreC": 4.24,
+          "evapAirC": 3.9,
+          "glycolCoreC": 4.19,
           "rearDoorZoneC": 5.3,
           "roofSolAirC": 36.8
         },
         {
           "timeLabel": "08:00",
           "hourOffset": 2,
-          "evapAirC": 4.18,
-          "glycolCoreC": 4.29,
+          "evapAirC": 3.95,
+          "glycolCoreC": 4.19,
           "rearDoorZoneC": 5.65,
           "roofSolAirC": 40.4
         },
         {
           "timeLabel": "09:00",
           "hourOffset": 3,
-          "evapAirC": 4.45,
-          "glycolCoreC": 4.34,
+          "evapAirC": 4.1,
+          "glycolCoreC": 4.19,
           "rearDoorZoneC": 6.02,
           "roofSolAirC": 44.1
         },
         {
           "timeLabel": "10:00",
           "hourOffset": 4,
-          "evapAirC": 4.72,
-          "glycolCoreC": 4.4,
+          "evapAirC": 4.26,
+          "glycolCoreC": 4.2,
           "rearDoorZoneC": 6.38,
           "roofSolAirC": 47.6
         },
         {
           "timeLabel": "11:00",
           "hourOffset": 5,
-          "evapAirC": 5.05,
-          "glycolCoreC": 4.46,
+          "evapAirC": 4.47,
+          "glycolCoreC": 4.21,
           "rearDoorZoneC": 6.72,
           "roofSolAirC": 50.2
         },
         {
           "timeLabel": "12:00",
           "hourOffset": 6,
-          "evapAirC": 5.4,
-          "glycolCoreC": 4.53,
+          "evapAirC": 4.71,
+          "glycolCoreC": 4.23,
           "rearDoorZoneC": 7.04,
           "roofSolAirC": 51.8
         },
         {
           "timeLabel": "13:00",
           "hourOffset": 7,
-          "evapAirC": 5.78,
-          "glycolCoreC": 4.6,
+          "evapAirC": 4.97,
+          "glycolCoreC": 4.26,
           "rearDoorZoneC": 7.28,
           "roofSolAirC": 52
         },
         {
           "timeLabel": "14:00",
           "hourOffset": 8,
-          "evapAirC": 6.05,
-          "glycolCoreC": 4.68,
+          "evapAirC": 5.13,
+          "glycolCoreC": 4.29,
           "rearDoorZoneC": 7.45,
           "roofSolAirC": 51.4
         },
         {
           "timeLabel": "15:00",
           "hourOffset": 9,
-          "evapAirC": 6.22,
-          "glycolCoreC": 4.74,
+          "evapAirC": 5.18,
+          "glycolCoreC": 4.3,
           "rearDoorZoneC": 7.36,
           "roofSolAirC": 49.8
         },
         {
           "timeLabel": "16:00",
           "hourOffset": 10,
-          "evapAirC": 6.35,
-          "glycolCoreC": 4.78,
+          "evapAirC": 5.2,
+          "glycolCoreC": 4.29,
           "rearDoorZoneC": 7.21,
           "roofSolAirC": 47.5
         },
         {
           "timeLabel": "17:00",
           "hourOffset": 11,
-          "evapAirC": 6.41,
-          "glycolCoreC": 4.8,
+          "evapAirC": 5.14,
+          "glycolCoreC": 4.26,
           "rearDoorZoneC": 7.1,
           "roofSolAirC": 45.2
         },
         {
           "timeLabel": "18:00",
           "hourOffset": 12,
-          "evapAirC": 6.45,
-          "glycolCoreC": 4.82,
+          "evapAirC": 5.05,
+          "glycolCoreC": 4.22,
           "rearDoorZoneC": 6.95,
           "roofSolAirC": 42.4
         },
         {
           "timeLabel": "19:00",
           "hourOffset": 13,
-          "evapAirC": 5.95,
-          "glycolCoreC": 4.79,
-          "rearDoorZoneC": 6.62,
-          "roofSolAirC": 38.9
+          "evapAirC": 4.95,
+          "glycolCoreC": 4.18,
+          "rearDoorZoneC": 6.82,
+          "roofSolAirC": 39.8
         }
       ],
       "antiTamper": {
@@ -1423,13 +1423,13 @@
         "torConsumedPct": 4
       },
       "driverAlert": {
-        "nearestGdpHub": "Cuttack Pharma CFA",
-        "distanceKm": 18,
-        "excludedWarning": "Potato stores excluded (Hooghly 2–4°C, 90–95% RH tuber vaults = GDP violation)",
+        "nearestGdpHub": "Siliguri Pharma CFA",
+        "distanceKm": 32,
+        "excludedWarning": "Potato stores excluded (Hooghly/North Bengal 2–4°C, 90–95% RH tuber vaults = GDP violation)",
         "messages": {
-          "odia": "ସତର୍କତା: କମ୍ପ୍ରେସର ତ୍ରୁଟି ଚିହ୍ନଟ ହୋଇଛି। ୧୮ କି.ମି. ଦୂର କଟକ ଫାର୍ମା CFA (୨–୮°C GDP) କୁ ଗାଡ଼ି ନିଅନ୍ତୁ। ଆଳୁ ଶୀତଳ ଭଣ୍ଡାର ବର୍ଜନ କରନ୍ତୁ।",
-          "bengali": "সতর্কতা: রিফার কম্প্রেসর ত্রুটি ধরা পড়েছে। ১৮ কিমি দূরে কটক ফার্মা CFA (২–৮°C GDP) হাব-এ ডাইভার্ট করুন। আলু হিমাগার সম্পূর্ণ নিষিদ্ধ।",
-          "hindi": "चेतावनी: रीफर कंप्रेसर विफलता दर्ज हुई है। 18 किमी दूर कटक फार्मा CFA (2–8°C GDP केंद्र) की ओर मोड़ें। आलू कोल्ड स्टोरेज प्रतिबंधित हैं।"
+          "odia": "ସତର୍କତା: NH-12/27 ରୁଟ୍ ନିରୀକ୍ଷଣ ସକ୍ରିୟ। ୩୨ କି.ମି. ଦୂର ସିଲିଗୁଡ଼ି ଫାର୍ମା CFA (୨–୮°C GDP) ନିକଟତମ ସୁରକ୍ଷିତ ହବ୍। ଆଳୁ ଶୀତଳ ଭଣ୍ଡାର ବର୍ଜନ କରନ୍ତୁ।",
+          "bengali": "সতর্কতা: NH-12/27 রুট পর্যবেক্ষণ সক্রিয়। প্রয়োজনে ৩২ কিমি দূরে শিলিগুড়ি ফার্মা CFA (২–৮°C GDP) হাব-এ ডাইভার্ট করুন। আলু হিমাগার সম্পূর্ণ নিষিদ্ধ।",
+          "hindi": "चेतावनी: NH-12/27 मार्ग निगरानी सक्रिय है। आवश्यकता होने पर 32 किमी दूर सिलीगुड़ी फार्मा CFA (2–8°C GDP केंद्र) की ओर मोड़ें। आलू कोल्ड स्टोरेज प्रतिबंधित हैं।"
         }
       },
       "aci": {
@@ -1437,8 +1437,8 @@
         "aciCoveragePct": 89.3,
         "gamma": 0.03,
         "rtaIntervalHours": [
-          13.1,
-          16.4
+          52.4,
+          60.5
         ],
         "heatwaveActive": false,
         "series": [
@@ -1513,7 +1513,7 @@
       "opsBanner": {
         "severity": "crimson",
         "title": "HARD FREEZE LOCKOUT (<0°C) — MANDATORY QUARANTINE",
-        "detail": "Glycol Core breached -2.5°C for 2h. Protein denaturation risk prohibits LSFO release despite USP MKT pass."
+        "detail": "Glycol Core breached -2.5°C on NH-16; protein denaturation risk prohibits LSFO release despite USP MKT 4.58°C pass."
       },
       "uspMktC": 4.58,
       "uspMktPass": true,
@@ -1522,114 +1522,114 @@
         {
           "timeLabel": "06:00",
           "hourOffset": 0,
-          "evapAirC": 3.85,
-          "glycolCoreC": 4.2,
-          "rearDoorZoneC": 5.1,
+          "evapAirC": 1.9,
+          "glycolCoreC": 2.3,
+          "rearDoorZoneC": 3.8,
           "roofSolAirC": 34.2
         },
         {
           "timeLabel": "07:00",
           "hourOffset": 1,
-          "evapAirC": 4.02,
-          "glycolCoreC": 4.24,
-          "rearDoorZoneC": 5.3,
+          "evapAirC": 1.9,
+          "glycolCoreC": 2.3,
+          "rearDoorZoneC": 3.8,
           "roofSolAirC": 36.8
         },
         {
           "timeLabel": "08:00",
           "hourOffset": 2,
-          "evapAirC": 4.18,
-          "glycolCoreC": 4.29,
-          "rearDoorZoneC": 5.65,
+          "evapAirC": 1.9,
+          "glycolCoreC": 2.3,
+          "rearDoorZoneC": 3.8,
           "roofSolAirC": 40.4
         },
         {
           "timeLabel": "09:00",
           "hourOffset": 3,
-          "evapAirC": 4.45,
-          "glycolCoreC": 4.34,
-          "rearDoorZoneC": 6.02,
+          "evapAirC": 1.9,
+          "glycolCoreC": 2.3,
+          "rearDoorZoneC": 3.8,
           "roofSolAirC": 44.1
         },
         {
           "timeLabel": "10:00",
           "hourOffset": 4,
-          "evapAirC": 4.72,
-          "glycolCoreC": 4.4,
-          "rearDoorZoneC": 6.38,
+          "evapAirC": 1.9,
+          "glycolCoreC": 2.3,
+          "rearDoorZoneC": 3.8,
           "roofSolAirC": 47.6
         },
         {
           "timeLabel": "11:00",
           "hourOffset": 5,
-          "evapAirC": 5.05,
-          "glycolCoreC": 4.46,
-          "rearDoorZoneC": 6.72,
+          "evapAirC": 1.9,
+          "glycolCoreC": 2.3,
+          "rearDoorZoneC": 3.8,
           "roofSolAirC": 50.2
         },
         {
           "timeLabel": "12:00",
           "hourOffset": 6,
-          "evapAirC": 5.4,
-          "glycolCoreC": 4.53,
-          "rearDoorZoneC": 7.04,
+          "evapAirC": 1.9,
+          "glycolCoreC": 2.3,
+          "rearDoorZoneC": 3.8,
           "roofSolAirC": 51.8
         },
         {
           "timeLabel": "13:00",
           "hourOffset": 7,
-          "evapAirC": -3.2,
-          "glycolCoreC": -2.5,
-          "rearDoorZoneC": 1.4,
+          "evapAirC": 1.9,
+          "glycolCoreC": 2.3,
+          "rearDoorZoneC": 3.8,
           "roofSolAirC": 52
         },
         {
           "timeLabel": "14:00",
           "hourOffset": 8,
-          "evapAirC": -3.2,
-          "glycolCoreC": -2.5,
-          "rearDoorZoneC": 1.4,
+          "evapAirC": 1.9,
+          "glycolCoreC": 2.3,
+          "rearDoorZoneC": 3.8,
           "roofSolAirC": 51.4
         },
         {
           "timeLabel": "15:00",
           "hourOffset": 9,
-          "evapAirC": -0.9,
-          "glycolCoreC": -1.1,
-          "rearDoorZoneC": 2.8,
+          "evapAirC": 1.9,
+          "glycolCoreC": 2.3,
+          "rearDoorZoneC": 3.8,
           "roofSolAirC": 49.8
         },
         {
           "timeLabel": "16:00",
           "hourOffset": 10,
-          "evapAirC": 6.35,
-          "glycolCoreC": 4.78,
-          "rearDoorZoneC": 7.21,
+          "evapAirC": 1.9,
+          "glycolCoreC": 2.3,
+          "rearDoorZoneC": 3.8,
           "roofSolAirC": 47.5
         },
         {
           "timeLabel": "17:00",
           "hourOffset": 11,
-          "evapAirC": 6.41,
-          "glycolCoreC": 4.8,
-          "rearDoorZoneC": 7.1,
+          "evapAirC": 1.9,
+          "glycolCoreC": 2.3,
+          "rearDoorZoneC": 3.8,
           "roofSolAirC": 45.2
         },
         {
           "timeLabel": "18:00",
           "hourOffset": 12,
-          "evapAirC": 6.45,
-          "glycolCoreC": 4.82,
-          "rearDoorZoneC": 6.95,
+          "evapAirC": -3.2,
+          "glycolCoreC": -2.5,
+          "rearDoorZoneC": 1.4,
           "roofSolAirC": 42.4
         },
         {
           "timeLabel": "19:00",
           "hourOffset": 13,
-          "evapAirC": 5.95,
-          "glycolCoreC": 4.79,
-          "rearDoorZoneC": 6.62,
-          "roofSolAirC": 38.9
+          "evapAirC": -1.8,
+          "glycolCoreC": -2.5,
+          "rearDoorZoneC": 1.8,
+          "roofSolAirC": 39.8
         }
       ],
       "antiTamper": {
@@ -1645,12 +1645,12 @@
       },
       "driverAlert": {
         "nearestGdpHub": "Cuttack Pharma CFA",
-        "distanceKm": 18,
+        "distanceKm": 22,
         "excludedWarning": "Potato stores excluded (Hooghly 2–4°C, 90–95% RH tuber vaults = GDP violation)",
         "messages": {
-          "odia": "ସତର୍କତା: କମ୍ପ୍ରେସର ତ୍ରୁଟି ଚିହ୍ନଟ ହୋଇଛି। ୧୮ କି.ମି. ଦୂର କଟକ ଫାର୍ମା CFA (୨–୮°C GDP) କୁ ଗାଡ଼ି ନିଅନ୍ତୁ। ଆଳୁ ଶୀତଳ ଭଣ୍ଡାର ବର୍ଜନ କରନ୍ତୁ।",
-          "bengali": "সতর্কতা: রিফার কম্প্রেসর ত্রুটি ধরা পড়েছে। ১৮ কিমি দূরে কটক ফার্মা CFA (২–৮°C GDP) হাব-এ ডাইভার্ট করুন। আলু হিমাগার সম্পূর্ণ নিষিদ্ধ।",
-          "hindi": "चेतावनी: रीफर कंप्रेसर विफलता दर्ज हुई है। 18 किमी दूर कटक फार्मा CFA (2–8°C GDP केंद्र) की ओर मोड़ें। आलू कोल्ड स्टोरेज प्रतिबंधित हैं।"
+          "odia": "ସତର୍କତା: NH-16 ରେ ହାର୍ଡ ଫ୍ରିଜ୍ (<0°C) ଲକ୍‌ଆଉଟ୍ ଚିହ୍ନଟ। ୨୨ କି.ମି. ଦୂର କଟକ ଫାର୍ମା CFA (୨–୮°C GDP) କୁ କ୍ୱାରେଣ୍ଟାଇନ୍ ପାଇଁ ନିଅନ୍ତୁ। ଆଳୁ ଶୀତଳ ଭଣ୍ଡାର ବର୍ଜନ କରନ୍ତୁ।",
+          "bengali": "সতর্কতা: NH-16 রুটে হার্ড ফ্রিজ (<0°C) লকআউট শনাক্ত। ২২ কিমি দূরে কটক ফার্মা CFA (২–৮°C GDP) কোয়ারেন্টাইনে নিন। আলু হিমাগার নিষিদ্ধ।",
+          "hindi": "चेतावनी: NH-16 पर हार्ड फ्रीज़ (<0°C) लॉकआउट दर्ज हुआ है। 22 किमी दूर कटक फार्मा CFA (2–8°C GDP केंद्र) में क्वारंटाइन करें। आलू कोल्ड स्टोरेज प्रतिबंधित हैं।"
         }
       },
       "aci": {
@@ -1733,10 +1733,10 @@
       "activeScenario": "reset",
       "opsBanner": {
         "severity": "amber",
-        "title": "THERMAL BUFFER WATCH — NH-16 HEATWAVE CORRIDOR",
-        "detail": "RTA 14.3h below 24h buffer target; continuous ACI monitoring active."
+        "title": "THERMAL BUFFER WATCH — NH-19 GAYA–RANCHI HEAT BELT",
+        "detail": "Glycol Core elevated at 6.85°C (13.8h RTA low vs 16.5h transit); Ranchi Pharma CFA diversion staged."
       },
-      "uspMktC": 4.46,
+      "uspMktC": 6.73,
       "uspMktPass": true,
       "hardFreezeLockout": false,
       "telemetrySeries": [
@@ -1751,113 +1751,113 @@
         {
           "timeLabel": "07:00",
           "hourOffset": 1,
-          "evapAirC": 4.02,
-          "glycolCoreC": 4.24,
-          "rearDoorZoneC": 5.3,
+          "evapAirC": 4.23,
+          "glycolCoreC": 4.4,
+          "rearDoorZoneC": 5.47,
           "roofSolAirC": 36.8
         },
         {
           "timeLabel": "08:00",
           "hourOffset": 2,
-          "evapAirC": 4.18,
-          "glycolCoreC": 4.29,
-          "rearDoorZoneC": 5.65,
+          "evapAirC": 4.6,
+          "glycolCoreC": 4.6,
+          "rearDoorZoneC": 5.99,
           "roofSolAirC": 40.4
         },
         {
           "timeLabel": "09:00",
           "hourOffset": 3,
-          "evapAirC": 4.45,
-          "glycolCoreC": 4.34,
-          "rearDoorZoneC": 6.02,
+          "evapAirC": 5.08,
+          "glycolCoreC": 4.81,
+          "rearDoorZoneC": 6.53,
           "roofSolAirC": 44.1
         },
         {
           "timeLabel": "10:00",
           "hourOffset": 4,
-          "evapAirC": 4.72,
-          "glycolCoreC": 4.4,
-          "rearDoorZoneC": 6.38,
+          "evapAirC": 5.57,
+          "glycolCoreC": 5.02,
+          "rearDoorZoneC": 7.06,
           "roofSolAirC": 47.6
         },
         {
           "timeLabel": "11:00",
           "hourOffset": 5,
-          "evapAirC": 5.05,
-          "glycolCoreC": 4.46,
-          "rearDoorZoneC": 6.72,
+          "evapAirC": 6.11,
+          "glycolCoreC": 5.24,
+          "rearDoorZoneC": 7.57,
           "roofSolAirC": 50.2
         },
         {
           "timeLabel": "12:00",
           "hourOffset": 6,
-          "evapAirC": 5.4,
-          "glycolCoreC": 4.53,
-          "rearDoorZoneC": 7.04,
+          "evapAirC": 6.67,
+          "glycolCoreC": 5.47,
+          "rearDoorZoneC": 8.06,
           "roofSolAirC": 51.8
         },
         {
           "timeLabel": "13:00",
           "hourOffset": 7,
-          "evapAirC": 5.78,
-          "glycolCoreC": 4.6,
-          "rearDoorZoneC": 7.28,
+          "evapAirC": 7.26,
+          "glycolCoreC": 5.69,
+          "rearDoorZoneC": 8.46,
           "roofSolAirC": 52
         },
         {
           "timeLabel": "14:00",
           "hourOffset": 8,
-          "evapAirC": 6.05,
-          "glycolCoreC": 4.68,
-          "rearDoorZoneC": 7.45,
+          "evapAirC": 7.74,
+          "glycolCoreC": 5.93,
+          "rearDoorZoneC": 8.8,
           "roofSolAirC": 51.4
         },
         {
           "timeLabel": "15:00",
           "hourOffset": 9,
-          "evapAirC": 6.22,
-          "glycolCoreC": 4.74,
-          "rearDoorZoneC": 7.36,
+          "evapAirC": 8.12,
+          "glycolCoreC": 6.15,
+          "rearDoorZoneC": 8.88,
           "roofSolAirC": 49.8
         },
         {
           "timeLabel": "16:00",
           "hourOffset": 10,
-          "evapAirC": 6.35,
-          "glycolCoreC": 4.78,
-          "rearDoorZoneC": 7.21,
+          "evapAirC": 8.47,
+          "glycolCoreC": 6.34,
+          "rearDoorZoneC": 8.9,
           "roofSolAirC": 47.5
         },
         {
           "timeLabel": "17:00",
           "hourOffset": 11,
-          "evapAirC": 6.41,
-          "glycolCoreC": 4.8,
-          "rearDoorZoneC": 7.1,
+          "evapAirC": 8.74,
+          "glycolCoreC": 6.52,
+          "rearDoorZoneC": 8.96,
           "roofSolAirC": 45.2
         },
         {
           "timeLabel": "18:00",
           "hourOffset": 12,
-          "evapAirC": 6.45,
-          "glycolCoreC": 4.82,
-          "rearDoorZoneC": 6.95,
+          "evapAirC": 8.97,
+          "glycolCoreC": 6.68,
+          "rearDoorZoneC": 8.98,
           "roofSolAirC": 42.4
         },
         {
           "timeLabel": "19:00",
           "hourOffset": 13,
-          "evapAirC": 5.95,
-          "glycolCoreC": 4.79,
-          "rearDoorZoneC": 6.62,
-          "roofSolAirC": 38.9
+          "evapAirC": 9.2,
+          "glycolCoreC": 6.85,
+          "rearDoorZoneC": 9.02,
+          "roofSolAirC": 39.8
         }
       ],
       "antiTamper": {
         "compressorCurrentA": 11.2,
         "compressorNote": "11.2 A nominal draw",
         "doorLightState": "CLOSED / DARK",
-        "physicsResidualCPerHr": 0.4,
+        "physicsResidualCPerHr": 0.9,
         "offlineFlashSynced": 142,
         "offlineFlashTotal": 142,
         "offlineFlashGaps": 0,
@@ -1865,13 +1865,13 @@
         "torConsumedPct": 21
       },
       "driverAlert": {
-        "nearestGdpHub": "Cuttack Pharma CFA",
-        "distanceKm": 18,
-        "excludedWarning": "Potato stores excluded (Hooghly 2–4°C, 90–95% RH tuber vaults = GDP violation)",
+        "nearestGdpHub": "Ranchi Pharma CFA",
+        "distanceKm": 29,
+        "excludedWarning": "Potato stores excluded (unvalidated 2–4°C, 90–95% RH tuber vaults = GDP violation)",
         "messages": {
-          "odia": "ସତର୍କତା: କମ୍ପ୍ରେସର ତ୍ରୁଟି ଚିହ୍ନଟ ହୋଇଛି। ୧୮ କି.ମି. ଦୂର କଟକ ଫାର୍ମା CFA (୨–୮°C GDP) କୁ ଗାଡ଼ି ନିଅନ୍ତୁ। ଆଳୁ ଶୀତଳ ଭଣ୍ଡାର ବର୍ଜନ କରନ୍ତୁ।",
-          "bengali": "সতর্কতা: রিফার কম্প্রেসর ত্রুটি ধরা পড়েছে। ১৮ কিমি দূরে কটক ফার্মা CFA (২–৮°C GDP) হাব-এ ডাইভার্ট করুন। আলু হিমাগার সম্পূর্ণ নিষিদ্ধ।",
-          "hindi": "चेतावनी: रीफर कंप्रेसर विफलता दर्ज हुई है। 18 किमी दूर कटक फार्मा CFA (2–8°C GDP केंद्र) की ओर मोड़ें। आलू कोल्ड स्टोरेज प्रतिबंधित हैं।"
+          "odia": "ସତର୍କତା: NH-19 ଗୟା–ରାଞ୍ଚି ଗ୍ରୀଷ୍ମ ପ୍ରବାହ ସତର୍କତା। ୨୯ କି.ମି. ଦୂର ରାଞ୍ଚି ଫାର୍ମା CFA (୨–୮°C GDP) କୁ ଗାଡ଼ି ମୋଡ଼ନ୍ତୁ। ଆଳୁ ଶୀତଳ ଭଣ୍ଡାର ବର୍ଜନ କରନ୍ତୁ।",
+          "bengali": "সতর্কতা: NH-19 গয়া–রাঁচি তাপপ্রবাহ সতর্কতা। ২৯ কিমি দূরে রাঁচি ফার্মা CFA (২–৮°C GDP) হাব-এ ডাইভার্ট করুন। আলু হিমাগার সম্পূর্ণ নিষিদ্ধ।",
+          "hindi": "चेतावनी: NH-19 गया–रांची लू चेतावनी। 29 किमी दूर रांची फार्मा CFA (2–8°C GDP केंद्र) की ओर मोड़ें। आलू कोल्ड स्टोरेज प्रतिबंधित हैं।"
         }
       },
       "aci": {
@@ -1879,8 +1879,8 @@
         "aciCoveragePct": 89.3,
         "gamma": 0.03,
         "rtaIntervalHours": [
-          13.1,
-          16.4
+          12.2,
+          15.6
         ],
         "heatwaveActive": true,
         "series": [
@@ -1954,10 +1954,10 @@
       "activeScenario": "reset",
       "opsBanner": {
         "severity": "emerald",
-        "title": "NOMINAL COLD-CHAIN OPERATION",
-        "detail": "All 3 thermal zones inside 2–8°C envelope; compressor current 11.2 A."
+        "title": "NOMINAL COLD-CHAIN OPERATION — NH-12 / NH-27 SILIGURI–GUWAHATI",
+        "detail": "Active 14ft reefer holding 46.9h RTA low; all 3 zones nominal at 4.42°C core."
       },
-      "uspMktC": 4.46,
+      "uspMktC": 4.3,
       "uspMktPass": true,
       "hardFreezeLockout": false,
       "telemetrySeries": [
@@ -1972,106 +1972,106 @@
         {
           "timeLabel": "07:00",
           "hourOffset": 1,
-          "evapAirC": 4.02,
-          "glycolCoreC": 4.24,
+          "evapAirC": 3.93,
+          "glycolCoreC": 4.21,
           "rearDoorZoneC": 5.3,
           "roofSolAirC": 36.8
         },
         {
           "timeLabel": "08:00",
           "hourOffset": 2,
-          "evapAirC": 4.18,
-          "glycolCoreC": 4.29,
+          "evapAirC": 4,
+          "glycolCoreC": 4.23,
           "rearDoorZoneC": 5.65,
           "roofSolAirC": 40.4
         },
         {
           "timeLabel": "09:00",
           "hourOffset": 3,
-          "evapAirC": 4.45,
-          "glycolCoreC": 4.34,
+          "evapAirC": 4.17,
+          "glycolCoreC": 4.25,
           "rearDoorZoneC": 6.02,
           "roofSolAirC": 44.1
         },
         {
           "timeLabel": "10:00",
           "hourOffset": 4,
-          "evapAirC": 4.72,
-          "glycolCoreC": 4.4,
+          "evapAirC": 4.35,
+          "glycolCoreC": 4.28,
           "rearDoorZoneC": 6.38,
           "roofSolAirC": 47.6
         },
         {
           "timeLabel": "11:00",
           "hourOffset": 5,
-          "evapAirC": 5.05,
-          "glycolCoreC": 4.46,
+          "evapAirC": 4.59,
+          "glycolCoreC": 4.31,
           "rearDoorZoneC": 6.72,
           "roofSolAirC": 50.2
         },
         {
           "timeLabel": "12:00",
           "hourOffset": 6,
-          "evapAirC": 5.4,
-          "glycolCoreC": 4.53,
+          "evapAirC": 4.85,
+          "glycolCoreC": 4.35,
           "rearDoorZoneC": 7.04,
           "roofSolAirC": 51.8
         },
         {
           "timeLabel": "13:00",
           "hourOffset": 7,
-          "evapAirC": 5.78,
-          "glycolCoreC": 4.6,
+          "evapAirC": 5.13,
+          "glycolCoreC": 4.38,
           "rearDoorZoneC": 7.28,
           "roofSolAirC": 52
         },
         {
           "timeLabel": "14:00",
           "hourOffset": 8,
-          "evapAirC": 6.05,
-          "glycolCoreC": 4.68,
+          "evapAirC": 5.31,
+          "glycolCoreC": 4.43,
           "rearDoorZoneC": 7.45,
           "roofSolAirC": 51.4
         },
         {
           "timeLabel": "15:00",
           "hourOffset": 9,
-          "evapAirC": 6.22,
-          "glycolCoreC": 4.74,
+          "evapAirC": 5.39,
+          "glycolCoreC": 4.46,
           "rearDoorZoneC": 7.36,
           "roofSolAirC": 49.8
         },
         {
           "timeLabel": "16:00",
           "hourOffset": 10,
-          "evapAirC": 6.35,
-          "glycolCoreC": 4.78,
+          "evapAirC": 5.43,
+          "glycolCoreC": 4.47,
           "rearDoorZoneC": 7.21,
           "roofSolAirC": 47.5
         },
         {
           "timeLabel": "17:00",
           "hourOffset": 11,
-          "evapAirC": 6.41,
-          "glycolCoreC": 4.8,
+          "evapAirC": 5.39,
+          "glycolCoreC": 4.46,
           "rearDoorZoneC": 7.1,
           "roofSolAirC": 45.2
         },
         {
           "timeLabel": "18:00",
           "hourOffset": 12,
-          "evapAirC": 6.45,
-          "glycolCoreC": 4.82,
+          "evapAirC": 5.32,
+          "glycolCoreC": 4.44,
           "rearDoorZoneC": 6.95,
           "roofSolAirC": 42.4
         },
         {
           "timeLabel": "19:00",
           "hourOffset": 13,
-          "evapAirC": 5.95,
-          "glycolCoreC": 4.79,
-          "rearDoorZoneC": 6.62,
-          "roofSolAirC": 38.9
+          "evapAirC": 5.25,
+          "glycolCoreC": 4.42,
+          "rearDoorZoneC": 6.82,
+          "roofSolAirC": 39.8
         }
       ],
       "antiTamper": {
@@ -2086,13 +2086,13 @@
         "torConsumedPct": 5
       },
       "driverAlert": {
-        "nearestGdpHub": "Cuttack Pharma CFA",
-        "distanceKm": 18,
-        "excludedWarning": "Potato stores excluded (Hooghly 2–4°C, 90–95% RH tuber vaults = GDP violation)",
+        "nearestGdpHub": "Siliguri Pharma CFA",
+        "distanceKm": 19,
+        "excludedWarning": "Potato stores excluded (North Bengal 2–4°C, 90–95% RH tuber vaults = GDP violation)",
         "messages": {
-          "odia": "ସତର୍କତା: କମ୍ପ୍ରେସର ତ୍ରୁଟି ଚିହ୍ନଟ ହୋଇଛି। ୧୮ କି.ମି. ଦୂର କଟକ ଫାର୍ମା CFA (୨–୮°C GDP) କୁ ଗାଡ଼ି ନିଅନ୍ତୁ। ଆଳୁ ଶୀତଳ ଭଣ୍ଡାର ବର୍ଜନ କରନ୍ତୁ।",
-          "bengali": "সতর্কতা: রিফার কম্প্রেসর ত্রুটি ধরা পড়েছে। ১৮ কিমি দূরে কটক ফার্মা CFA (২–৮°C GDP) হাব-এ ডাইভার্ট করুন। আলু হিমাগার সম্পূর্ণ নিষিদ্ধ।",
-          "hindi": "चेतावनी: रीफर कंप्रेसर विफलता दर्ज हुई है। 18 किमी दूर कटक फार्मा CFA (2–8°C GDP केंद्र) की ओर मोड़ें। आलू कोल्ड स्टोरेज प्रतिबंधित हैं।"
+          "odia": "ସତର୍କତା: NH-12/27 ସିଲିଗୁଡ଼ି–ଗୁଆହାଟୀ ରୁଟ୍ ସକ୍ରିୟ। ୧୯ କି.ମି. ଦୂର ସିଲିଗୁଡ଼ି ଫାର୍ମା CFA (୨–୮°C GDP) ନିକଟତମ ହବ୍। ଆଳୁ ଶୀତଳ ଭଣ୍ଡାର ବର୍ଜନ କରନ୍ତୁ।",
+          "bengali": "সতর্কতা: NH-12/27 শিলিগুড়ি–গুয়াহাটি রুট সক্রিয়। ১৯ কিমি দূরে শিলিগুড়ি ফার্মা CFA (২–৮°C GDP) নিকটতম নিরাপদ হাব। আলু হিমাগার সম্পূর্ণ নিষিদ্ধ।",
+          "hindi": "चेतावनी: NH-12/27 सिलीगुड़ी–गुवाहाटी मार्ग सक्रिय है। 19 किमी दूर सिलीगुड़ी फार्मा CFA (2–8°C GDP केंद्र) निकटतम सुरक्षित हब है। आलू कोल्ड स्टोरेज प्रतिबंधित हैं।"
         }
       },
       "aci": {
@@ -2100,8 +2100,8 @@
         "aciCoveragePct": 89.3,
         "gamma": 0.03,
         "rtaIntervalHours": [
-          13.1,
-          16.4
+          44,
+          51.2
         ],
         "heatwaveActive": false,
         "series": [
@@ -2256,18 +2256,18 @@
           {
             "timeLabel": "18:00",
             "hourOffset": 12,
-            "evapAirC": 6.45,
-            "glycolCoreC": 4.82,
+            "evapAirC": 6.43,
+            "glycolCoreC": 4.81,
             "rearDoorZoneC": 6.95,
             "roofSolAirC": 42.4
           },
           {
             "timeLabel": "19:00",
             "hourOffset": 13,
-            "evapAirC": 5.95,
-            "glycolCoreC": 4.79,
-            "rearDoorZoneC": 6.62,
-            "roofSolAirC": 38.9
+            "evapAirC": 6.45,
+            "glycolCoreC": 4.82,
+            "rearDoorZoneC": 6.82,
+            "roofSolAirC": 39.8
           }
         ],
         "antiTamper": {
@@ -2449,18 +2449,18 @@
           {
             "timeLabel": "18:00",
             "hourOffset": 12,
-            "evapAirC": 6.45,
-            "glycolCoreC": 4.82,
+            "evapAirC": 6.43,
+            "glycolCoreC": 4.81,
             "rearDoorZoneC": 6.95,
             "roofSolAirC": 42.4
           },
           {
             "timeLabel": "19:00",
             "hourOffset": 13,
-            "evapAirC": 5.95,
-            "glycolCoreC": 4.79,
-            "rearDoorZoneC": 6.62,
-            "roofSolAirC": 38.9
+            "evapAirC": 6.45,
+            "glycolCoreC": 4.82,
+            "rearDoorZoneC": 6.82,
+            "roofSolAirC": 39.8
           }
         ],
         "antiTamper": {
@@ -2606,7 +2606,7 @@
             "evapAirC": 20.85,
             "glycolCoreC": 7.94,
             "rearDoorZoneC": 25.5,
-            "roofSolAirC": 38.9
+            "roofSolAirC": 39.8
           }
         ],
         "antiTamper": {
@@ -2741,18 +2741,18 @@
           {
             "timeLabel": "18:00",
             "hourOffset": 12,
-            "evapAirC": 6.45,
-            "glycolCoreC": 4.82,
+            "evapAirC": 6.43,
+            "glycolCoreC": 4.81,
             "rearDoorZoneC": 6.95,
             "roofSolAirC": 42.4
           },
           {
             "timeLabel": "19:00",
             "hourOffset": 13,
-            "evapAirC": 5.95,
-            "glycolCoreC": 4.79,
-            "rearDoorZoneC": 6.62,
-            "roofSolAirC": 38.9
+            "evapAirC": 6.45,
+            "glycolCoreC": 4.82,
+            "rearDoorZoneC": 6.82,
+            "roofSolAirC": 39.8
           }
         ],
         "antiTamper": {
@@ -2887,18 +2887,18 @@
           {
             "timeLabel": "18:00",
             "hourOffset": 12,
-            "evapAirC": 7.1,
-            "glycolCoreC": 4.82,
+            "evapAirC": 7.08,
+            "glycolCoreC": 4.81,
             "rearDoorZoneC": 6.95,
             "roofSolAirC": 44.9
           },
           {
             "timeLabel": "19:00",
             "hourOffset": 13,
-            "evapAirC": 6.6,
-            "glycolCoreC": 4.79,
-            "rearDoorZoneC": 6.62,
-            "roofSolAirC": 41.4
+            "evapAirC": 7.1,
+            "glycolCoreC": 4.82,
+            "rearDoorZoneC": 6.82,
+            "roofSolAirC": 42.3
           }
         ],
         "aci": {
@@ -3061,18 +3061,18 @@
           {
             "timeLabel": "18:00",
             "hourOffset": 12,
-            "evapAirC": 6.45,
-            "glycolCoreC": 4.82,
+            "evapAirC": 6.43,
+            "glycolCoreC": 4.81,
             "rearDoorZoneC": 6.95,
             "roofSolAirC": 42.4
           },
           {
             "timeLabel": "19:00",
             "hourOffset": 13,
-            "evapAirC": 5.95,
-            "glycolCoreC": 4.79,
-            "rearDoorZoneC": 6.62,
-            "roofSolAirC": 38.9
+            "evapAirC": 6.45,
+            "glycolCoreC": 4.82,
+            "rearDoorZoneC": 6.82,
+            "roofSolAirC": 39.8
           }
         ],
         "antiTamper": {
@@ -3254,18 +3254,18 @@
           {
             "timeLabel": "18:00",
             "hourOffset": 12,
-            "evapAirC": 6.45,
-            "glycolCoreC": 4.82,
+            "evapAirC": 6.43,
+            "glycolCoreC": 4.81,
             "rearDoorZoneC": 6.95,
             "roofSolAirC": 42.4
           },
           {
             "timeLabel": "19:00",
             "hourOffset": 13,
-            "evapAirC": 5.95,
-            "glycolCoreC": 4.79,
-            "rearDoorZoneC": 6.62,
-            "roofSolAirC": 38.9
+            "evapAirC": 6.45,
+            "glycolCoreC": 4.82,
+            "rearDoorZoneC": 6.82,
+            "roofSolAirC": 39.8
           }
         ],
         "antiTamper": {
@@ -3411,7 +3411,7 @@
             "evapAirC": 20.85,
             "glycolCoreC": 7.94,
             "rearDoorZoneC": 25.5,
-            "roofSolAirC": 38.9
+            "roofSolAirC": 39.8
           }
         ],
         "antiTamper": {
@@ -3546,18 +3546,18 @@
           {
             "timeLabel": "18:00",
             "hourOffset": 12,
-            "evapAirC": 6.45,
-            "glycolCoreC": 4.82,
+            "evapAirC": 6.43,
+            "glycolCoreC": 4.81,
             "rearDoorZoneC": 6.95,
             "roofSolAirC": 42.4
           },
           {
             "timeLabel": "19:00",
             "hourOffset": 13,
-            "evapAirC": 5.95,
-            "glycolCoreC": 4.79,
-            "rearDoorZoneC": 6.62,
-            "roofSolAirC": 38.9
+            "evapAirC": 6.45,
+            "glycolCoreC": 4.82,
+            "rearDoorZoneC": 6.82,
+            "roofSolAirC": 39.8
           }
         ],
         "antiTamper": {
@@ -3692,18 +3692,18 @@
           {
             "timeLabel": "18:00",
             "hourOffset": 12,
-            "evapAirC": 7.1,
-            "glycolCoreC": 4.82,
+            "evapAirC": 7.08,
+            "glycolCoreC": 4.81,
             "rearDoorZoneC": 6.95,
             "roofSolAirC": 44.9
           },
           {
             "timeLabel": "19:00",
             "hourOffset": 13,
-            "evapAirC": 6.6,
-            "glycolCoreC": 4.79,
-            "rearDoorZoneC": 6.62,
-            "roofSolAirC": 41.4
+            "evapAirC": 7.1,
+            "glycolCoreC": 4.82,
+            "rearDoorZoneC": 6.82,
+            "roofSolAirC": 42.3
           }
         ],
         "aci": {

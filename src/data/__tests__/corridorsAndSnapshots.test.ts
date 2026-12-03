@@ -286,6 +286,47 @@ describe('Offline Replay Snapshots (src/data/replaySnapshots.json)', () => {
     expect(primary.aci.gamma).toBe(0.03);
   });
 
+  it('keeps every shipmentDetails entry consistent with its own ShipmentSummary corridor, temps, and RTA interval', () => {
+    for (const summary of replaySnapshots.shipments) {
+      const detail = replaySnapshots.shipmentDetails[summary.id];
+      expect(detail).toBeDefined();
+      expect(detail.summary).toEqual(summary);
+
+      const [rtaLow, rtaHigh] = detail.aci.rtaIntervalHours;
+      if (summary.freezeLocked) {
+        expect([rtaLow, rtaHigh]).toEqual([0, 0]);
+      } else {
+        expect(rtaLow).toBeLessThanOrEqual(summary.rtaLowHours);
+        expect(rtaHigh).toBeGreaterThanOrEqual(summary.rtaLowHours);
+      }
+
+      const lastPoint =
+        detail.telemetrySeries[detail.telemetrySeries.length - 1];
+      expect(lastPoint.glycolCoreC).toBeCloseTo(summary.coreTempC, 1);
+      expect(lastPoint.evapAirC).toBeCloseTo(summary.airTempC, 1);
+
+      const bannerText = `${detail.opsBanner?.title ?? ''} ${detail.opsBanner?.detail ?? ''}`;
+      if (summary.corridorId === 'NH-19') {
+        expect(bannerText).not.toMatch(/NH-16|Cuttack/i);
+        expect(detail.driverAlert.nearestGdpHub).toMatch(
+          /Patna Pharma CFA|Ranchi Pharma CFA/,
+        );
+        expect(detail.driverAlert.nearestGdpHub).not.toMatch(/Cuttack/i);
+        expect(detail.driverAlert.messages.odia).not.toMatch(/କଟକ/);
+        expect(detail.driverAlert.messages.bengali).not.toMatch(/কটক/);
+        expect(detail.driverAlert.messages.hindi).not.toMatch(/कटक/);
+      } else if (summary.corridorId === 'NH-12-27') {
+        expect(bannerText).not.toMatch(/NH-16|Cuttack/i);
+        expect(detail.driverAlert.nearestGdpHub).toBe('Siliguri Pharma CFA');
+        expect(detail.driverAlert.messages.odia).not.toMatch(/କଟକ/);
+        expect(detail.driverAlert.messages.bengali).not.toMatch(/কটক/);
+        expect(detail.driverAlert.messages.hindi).not.toMatch(/कटक/);
+      } else {
+        expect(detail.driverAlert.nearestGdpHub).toBe('Cuttack Pharma CFA');
+      }
+    }
+  });
+
   it('includes all 5 stress test scenarios with exact physics & ACI telemetry values', () => {
     const scenarios =
       replaySnapshots.stressTests['SHP-NH16-001'] ??
