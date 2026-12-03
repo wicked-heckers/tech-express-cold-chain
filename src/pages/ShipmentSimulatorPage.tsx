@@ -159,8 +159,8 @@ function getOpsBannerStyles(
   }
 }
 
-function getTorBarColor(torRemainingPct: number, hardFreezeLockout: boolean): string {
-  if (hardFreezeLockout || torRemainingPct < 50) {
+function getTorBarColor(torRemainingPct: number): string {
+  if (torRemainingPct < 50) {
     return 'bg-[#DC2626]';
   }
   if (torRemainingPct < 80) {
@@ -298,43 +298,40 @@ export function ShipmentSimulatorPage() {
         data-testid="simulator-header"
         className="surface-card animate-rise px-5 py-4"
       >
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="tabular-telemetry rounded-md border border-slate-300 bg-slate-950 px-2 py-0.5 text-xs font-bold text-white">
-                {detail.summary.id}
-              </span>
-              <span className="tabular-telemetry rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-800">
-                {detail.summary.lotId}
-              </span>
-              <span className="tabular-telemetry rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-semibold text-slate-700">
-                {detail.summary.corridorId}
-              </span>
-              <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600">
-                {biologicProfile.biologicClass} • Freeze Lockout{' '}
-                <strong className="font-semibold text-slate-900">
-                  {biologicProfile.freezeLockoutLabel}
-                </strong>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+              <h2 className="text-xl font-bold tracking-tight text-slate-950">
+                {detail.summary.biologicName}
+              </h2>
+              <span className="text-sm font-medium text-slate-500">
+                {detail.summary.origin} → {detail.summary.destination}
               </span>
             </div>
 
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <h2 className="text-xl font-semibold tracking-tight text-slate-950">
-                {detail.summary.biologicName}
-              </h2>
-              <p className="text-sm font-medium text-slate-700">
-                {detail.summary.origin} → {detail.summary.destination}
-              </p>
-              <span className="tabular-telemetry text-xs text-slate-500">
-                {detail.summary.etaLabel}
+            <div
+              className="flex flex-wrap items-center gap-2 text-xs text-slate-500"
+              title={`${biologicProfile.biologicClass} • Freeze Lockout ${biologicProfile.freezeLockoutLabel}`}
+            >
+              <span className="tabular-telemetry rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-semibold text-white">
+                {detail.summary.id}
+              </span>
+              <span className="tabular-telemetry rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                {detail.summary.lotId}
+              </span>
+              <span className="tabular-telemetry rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                {detail.summary.corridorId}
+              </span>
+              <span className="tabular-telemetry text-[11px] text-slate-400">
+                Freeze limit {biologicProfile.freezeLockoutLabel}
               </span>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-right">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                Thermal Margin
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-1.5 text-right">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                Cooling Left vs. Trip
               </div>
               <div className="tabular-telemetry text-xs font-bold text-slate-900">
                 RTA {detail.summary.rtaHours.toFixed(1)}h / RTT{' '}
@@ -361,6 +358,9 @@ export function ShipmentSimulatorPage() {
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
+            <span className="px-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Try a Scenario:
+            </span>
             {STRESS_BUTTONS.map((btn) => {
               const Icon = btn.icon;
               const isActive = detail.activeScenario === btn.scenario;
@@ -382,7 +382,7 @@ export function ShipmentSimulatorPage() {
 
           {isStressRunning && (
             <span className="tabular-telemetry text-xs font-medium text-slate-500">
-              Injecting fault scenario…
+              Simulating…
             </span>
           )}
         </div>
@@ -425,7 +425,7 @@ export function ShipmentSimulatorPage() {
         <aside
           data-testid="why-mkt-lies-card"
           aria-label="Why MKT Lies Comparison"
-          className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 shadow-xs xl:col-span-4"
+          className="flex flex-col justify-between surface-card p-4 xl:col-span-4"
         >
           <div>
             <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
@@ -434,23 +434,23 @@ export function ShipmentSimulatorPage() {
                   Why MKT Lies
                 </h2>
                 <p className="text-[11px] text-slate-500">
-                  Arrhenius MKT Freeze-Blindness vs. Physics Guard
+                  Old average check vs. real-time freeze protection
                 </p>
               </div>
-              <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-mono font-semibold text-slate-600">
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-mono font-semibold text-slate-600">
                 2-NODE TWIN
               </span>
             </div>
 
             {/* Legacy Side */}
-            <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50/80 p-3">
+            <div className="mt-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  Legacy Telemetry
+                <span className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500">
+                  Standard Sensor Average
                 </span>
                 <span
                   className={cn(
-                    'inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-bold',
+                    'inline-flex items-center rounded-full border px-2 py-0.5 text-[10.5px] font-bold',
                     detail.uspMktPass
                       ? 'border-emerald-200 bg-emerald-50 text-[#059669]'
                       : 'border-red-200 bg-red-50 text-[#DC2626]',
@@ -460,29 +460,38 @@ export function ShipmentSimulatorPage() {
                 </span>
               </div>
 
-              <div className="tabular-telemetry mt-1.5 text-base font-bold text-slate-950">
+              <div className="tabular-telemetry mt-1 text-base font-bold text-slate-950">
                 USP &lt;1079.2&gt; MKT: {detail.uspMktC.toFixed(2)}°C
               </div>
 
-              <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-                Arrhenius Mean Kinetic Temperature averages exponential heat
-                exposure over time, masking lethal &lt;0°C freeze spikes that
-                irreversibly denature biologics.
+              <p className="mt-1 text-xs text-slate-600">
+                Averages smooth out short, fatal freezing dips.
               </p>
+
+              <details className="mt-1.5 text-[11px] text-slate-500">
+                <summary className="cursor-pointer font-medium text-slate-600 hover:text-slate-900">
+                  How MKT hides freezing
+                </summary>
+                <p className="mt-1 leading-relaxed text-slate-600">
+                  Arrhenius Mean Kinetic Temperature averages exponential heat
+                  exposure over time, masking lethal &lt;0°C freeze spikes that
+                  irreversibly denature biologics.
+                </p>
+              </details>
             </div>
 
             {/* TX-BPH-02 Physics Guard Side */}
             <div
               className={cn(
-                'mt-3 rounded-lg border p-3',
+                'mt-3 rounded-xl border p-3',
                 detail.hardFreezeLockout
-                  ? 'border-red-300 bg-red-50 text-red-950'
-                  : 'border-emerald-200 bg-emerald-50/80 text-emerald-950',
+                  ? 'border-red-200 bg-red-50/80 text-red-950'
+                  : 'border-emerald-200 bg-emerald-50/70 text-emerald-950',
               )}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wider">
-                  TX-BPH-02 Physics Guard
+                <span className="text-[10.5px] font-semibold uppercase tracking-wider">
+                  BioShield Freeze Check
                 </span>
                 {detail.hardFreezeLockout ? (
                   <Snowflake className="h-4 w-4 text-[#DC2626]" aria-hidden="true" />
@@ -493,7 +502,7 @@ export function ShipmentSimulatorPage() {
 
               <div
                 className={cn(
-                  'mt-1.5 text-xs font-bold tracking-tight',
+                  'mt-1 text-xs font-bold tracking-tight',
                   detail.hardFreezeLockout ? 'text-[#DC2626]' : 'text-[#059669]',
                 )}
               >
@@ -502,21 +511,21 @@ export function ShipmentSimulatorPage() {
                   : 'NO FREEZE BREACH — PHYSICS GUARD ACTIVE'}
               </div>
 
-              <p className="mt-1.5 text-xs leading-relaxed">
+              <p className="mt-1 text-xs leading-snug">
                 {detail.hardFreezeLockout
-                  ? `${biologicProfile.name} crossed ${biologicProfile.freezeLockoutLabel}; irreversible cryo-aggregation suspected. Ineligible for LSFO.`
-                  : `Glycol core remains above ${biologicProfile.freezeThresholdC}°C threshold. Non-thermal watch: ${biologicProfile.nonThermalFlags.join(' • ')}.`}
+                  ? `${biologicProfile.name} crossed ${biologicProfile.freezeLockoutLabel} — batch damaged & ineligible for redistribution.`
+                  : `Liquid core stayed safely above ${biologicProfile.freezeThresholdC}°C.`}
               </p>
             </div>
           </div>
 
-          <div className="mt-3 border-t border-slate-100 pt-2.5 text-[11px] text-slate-500">
-            Validated TOR: <span className="font-semibold text-slate-700">{biologicProfile.validatedTorEnvelope}</span>
+          <div className="mt-3 border-t border-slate-100 pt-2 text-[11px] text-slate-500">
+            Safe Out-of-Fridge Limit: <span className="font-semibold text-slate-700">{biologicProfile.validatedTorEnvelope}</span>
           </div>
         </aside>
       </div>
 
-      {/* 5. Anti-Tamper & Stability Telemetry Strip (5 Compact Cards) */}
+      {/* 5. Anti-Tamper & Stability Telemetry Strip (5 Clean Cards) */}
       <section
         data-testid="anti-tamper-strip"
         aria-label="Anti-Tamper and Stability Telemetry"
@@ -524,23 +533,24 @@ export function ShipmentSimulatorPage() {
       >
         {/* Card 1: Compressor Current (A) */}
         <article
+          title="11.2 A normal • 0.0 A sabotage • >18 A condenser fouling"
           className={cn(
-            'rounded-xl border bg-white p-3.5 shadow-xs',
+            'surface-card-interactive p-3.5',
             isSabotageCurrent
               ? 'border-red-300 bg-red-50/40'
               : isFoulingCurrent
                 ? 'border-amber-300 bg-amber-50/40'
-                : 'border-slate-200',
+                : '',
           )}
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-600">
+            <span className="text-[11px] font-semibold text-slate-500">
               Compressor Current (A)
             </span>
             <Zap
               className={cn(
                 'h-4 w-4 shrink-0',
-                isSabotageCurrent ? 'text-[#DC2626]' : 'text-slate-500',
+                isSabotageCurrent ? 'text-[#DC2626]' : 'text-slate-400',
               )}
               aria-hidden="true"
             />
@@ -557,29 +567,30 @@ export function ShipmentSimulatorPage() {
           >
             {detail.antiTamper.compressorCurrentA.toFixed(1)} A
           </div>
-          <p className="mt-1 text-[11px] font-medium text-slate-600">
-            {detail.antiTamper.compressorNote}
-          </p>
-          <p className="mt-0.5 text-[10px] text-slate-500">
-            11.2 A normal • 0.0 A sabotage • &gt;18 A condenser fouling
+          <p className="mt-1 text-[11px] font-medium text-slate-600 line-clamp-1">
+            {isSabotageCurrent
+              ? 'Cooling unit off while moving'
+              : isFoulingCurrent
+                ? 'High draw — check condenser'
+                : 'Cooling unit running normally'}
           </p>
         </article>
 
         {/* Card 2: Door / Light State */}
         <article
           className={cn(
-            'rounded-xl border bg-white p-3.5 shadow-xs',
-            isDoorOpen ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200',
+            'surface-card-interactive p-3.5',
+            isDoorOpen ? 'border-amber-300 bg-amber-50/40' : '',
           )}
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-600">
+            <span className="text-[11px] font-semibold text-slate-500">
               Door / Light State
             </span>
             <DoorOpen
               className={cn(
                 'h-4 w-4 shrink-0',
-                isDoorOpen ? 'text-[#D97706]' : 'text-slate-500',
+                isDoorOpen ? 'text-[#D97706]' : 'text-slate-400',
               )}
               aria-hidden="true"
             />
@@ -592,30 +603,27 @@ export function ShipmentSimulatorPage() {
           >
             {detail.antiTamper.doorLightState}
           </div>
-          <p className="mt-1 text-[11px] font-medium text-slate-600">
-            {isDoorOpen
-              ? 'Door contact open — photodiode intrusion alert'
-              : 'Rear bulkhead sealed — interior dark'}
+          <p className="mt-1 text-[11px] font-medium text-slate-600 line-clamp-1">
+            {isDoorOpen ? 'Cargo door open now' : 'Cargo seal intact & dark'}
           </p>
         </article>
 
         {/* Card 3: Physics Residual (°C/hr) */}
         <article
+          title="Compares expected vs. actual warming rate (~0.0°C/hr normal)"
           className={cn(
-            'rounded-xl border bg-white p-3.5 shadow-xs',
-            isResidualElevated
-              ? 'border-red-300 bg-red-50/40'
-              : 'border-slate-200',
+            'surface-card-interactive p-3.5',
+            isResidualElevated ? 'border-red-300 bg-red-50/40' : '',
           )}
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-600">
+            <span className="text-[11px] font-semibold text-slate-500">
               Physics Residual (°C/hr)
             </span>
             <Activity
               className={cn(
                 'h-4 w-4 shrink-0',
-                isResidualElevated ? 'text-[#DC2626]' : 'text-slate-500',
+                isResidualElevated ? 'text-[#DC2626]' : 'text-slate-400',
               )}
               aria-hidden="true"
             />
@@ -628,43 +636,48 @@ export function ShipmentSimulatorPage() {
           >
             {residualFormatted}
           </div>
-          <p className="mt-1 text-[11px] font-medium text-slate-600">
-            {isResidualElevated
-              ? 'Active enthalpy drift / tamper spike'
-              : '~0.0°C/hr nominal ODE residual'}
+          <p className="mt-1 text-[11px] font-medium text-slate-600 line-clamp-1">
+            {isResidualElevated ? 'Rapid abnormal heat leak!' : 'Insulation holding steady'}
           </p>
         </article>
 
         {/* Card 4: Offline Flash Sync */}
-        <article className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+        <article
+          title="Edge SPI NOR flash ring buffer reconciled via cellular burst"
+          className="surface-card-interactive p-3.5"
+        >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-600">
+            <span className="text-[11px] font-semibold text-slate-500">
               Offline Flash Sync
             </span>
             <HardDrive
-              className="h-4 w-4 shrink-0 text-slate-500"
+              className="h-4 w-4 shrink-0 text-slate-400"
               aria-hidden="true"
             />
           </div>
-          <div className="tabular-telemetry mt-1.5 text-xs font-bold leading-snug text-slate-950">
-            {detail.antiTamper.offlineFlashSynced}/
-            {detail.antiTamper.offlineFlashTotal} Dead-Zone Records Synced •{' '}
-            {detail.antiTamper.offlineFlashGaps} Gaps
+          <div className="tabular-telemetry mt-1.5 text-lg font-bold text-slate-950">
+            {detail.antiTamper.offlineFlashGaps === 0 ? '100% Synced' : `${detail.antiTamper.offlineFlashGaps} Gaps`}
           </div>
-          <p className="mt-1.5 text-[11px] text-slate-500">
-            Edge SPI NOR flash ring buffer reconciled via cellular burst.
+          <p className="mt-1 text-[11px] font-medium text-slate-500 line-clamp-1">
+            {detail.antiTamper.offlineFlashSynced}/{detail.antiTamper.offlineFlashTotal} Dead-Zone Records Synced • {detail.antiTamper.offlineFlashGaps} Gaps
           </p>
         </article>
 
         {/* Card 5: Molecule TOR Budget */}
-        <article className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+        <article className="surface-card-interactive p-3.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-600">
+            <span className="text-[11px] font-semibold text-slate-500">
               Molecule TOR Budget
             </span>
-            <Cpu className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+            {detail.hardFreezeLockout ? (
+              <span className="rounded-full bg-red-100 px-1.5 py-0.5 text-[9.5px] font-mono font-bold text-[#DC2626]">
+                FROZEN
+              </span>
+            ) : (
+              <Cpu className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+            )}
           </div>
-          <div className="tabular-telemetry mt-1.5 text-sm font-bold text-slate-950">
+          <div className="tabular-telemetry mt-1.5 text-base font-bold text-slate-950">
             {detail.antiTamper.torRemainingPct}% TOR Remaining
           </div>
           <div
@@ -677,11 +690,8 @@ export function ShipmentSimulatorPage() {
           >
             <div
               className={cn(
-                'h-full rounded-full transition-all',
-                getTorBarColor(
-                  detail.antiTamper.torRemainingPct,
-                  detail.hardFreezeLockout,
-                ),
+                'h-full rounded-full transition-all duration-500',
+                getTorBarColor(detail.antiTamper.torRemainingPct),
               )}
               style={{
                 width: `${Math.min(100, Math.max(0, detail.antiTamper.torRemainingPct))}%`,
@@ -689,8 +699,7 @@ export function ShipmentSimulatorPage() {
             />
           </div>
           <p className="mt-1.5 text-[11px] text-slate-500">
-            {detail.antiTamper.torConsumedPct}% consumed •{' '}
-            {biologicProfile.torBudgetHours}h budget
+            {detail.antiTamper.torConsumedPct}% heat budget used ({biologicProfile.torBudgetHours}h max)
           </p>
         </article>
       </section>
@@ -701,9 +710,10 @@ export function ShipmentSimulatorPage() {
         <section
           data-testid="driver-rescue-card"
           aria-label="Driver Alert and GDP Diversion Preview"
+          title="Auto-dispatched via WhatsApp Business API + regional voice IVR when physics residual exceeds +5.0°C/hr or compressor draw drops to 0.0 A."
           className={cn(
-            'flex flex-col justify-between rounded-xl border bg-white p-4 shadow-xs lg:col-span-6',
-            isRescueUrgent ? 'border-red-300 ring-1 ring-red-100' : 'border-slate-200',
+            'flex flex-col justify-between surface-card p-4 lg:col-span-6',
+            isRescueUrgent ? 'border-red-300 ring-1 ring-red-100' : '',
           )}
         >
           <div>
@@ -717,7 +727,7 @@ export function ShipmentSimulatorPage() {
                   aria-hidden="true"
                 />
                 <h2 className="text-sm font-bold tracking-tight text-slate-950">
-                  Driver Alert &amp; GDP Diversion Preview
+                  Driver Alert &amp; Safe Cold Hub
                 </h2>
               </div>
               <span
@@ -732,7 +742,7 @@ export function ShipmentSimulatorPage() {
               </span>
             </div>
 
-            <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950">
+            <div className="mt-3 rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950">
               <span className="font-bold">Nearest Verified GDP Hub: </span>
               <span className="font-semibold">
                 {detail.driverAlert.nearestGdpHub} — {detail.driverAlert.distanceKm}{' '}
@@ -745,7 +755,7 @@ export function ShipmentSimulatorPage() {
             <div
               role="tablist"
               aria-label="Driver alert language"
-              className="mt-3 flex items-center gap-1.5 border-b border-slate-200 pb-2"
+              className="mt-3 flex items-center gap-1.5 border-b border-slate-100 pb-2"
             >
               {DRIVER_LANGUAGES.map((lang) => {
                 const selected = selectedLang === lang.key;
@@ -759,9 +769,9 @@ export function ShipmentSimulatorPage() {
                     aria-controls={`driver-panel-${lang.key}`}
                     onClick={() => setSelectedLang(lang.key)}
                     className={cn(
-                      'rounded-md px-3 py-1 text-xs font-semibold transition-colors',
+                      'rounded-lg px-3 py-1 text-xs font-semibold transition-all',
                       selected
-                        ? 'bg-slate-950 text-white shadow-xs'
+                        ? 'bg-[#0B0F17] text-white shadow-xs'
                         : 'bg-slate-100 text-slate-700 hover:bg-slate-200',
                     )}
                   >
@@ -775,37 +785,31 @@ export function ShipmentSimulatorPage() {
               role="tabpanel"
               id={`driver-panel-${selectedLang}`}
               aria-labelledby={`driver-tab-${selectedLang}`}
-              className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-sm font-medium leading-relaxed text-slate-900"
+              className="mt-3 rounded-xl border border-slate-200/80 bg-slate-50/80 p-3.5 text-sm font-medium leading-relaxed text-slate-900"
             >
               {detail.driverAlert.messages[selectedLang]}
             </div>
           </div>
-
-          <p className="mt-3 text-[11px] text-slate-500">
-            Auto-dispatched via WhatsApp Business API + regional voice IVR when
-            physics residual exceeds +5.0°C/hr or compressor draw drops to 0.0 A.
-          </p>
         </section>
 
         {/* Right: ACI Coverage Mini-Chart + QA Quarantine Escalation CTA */}
         <div className="flex flex-col justify-between gap-4 lg:col-span-6">
           <AciCoverageChart aci={detail.aci} />
 
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#0B0F17] px-5 py-4 text-white shadow-md">
             <div>
-              <div className="text-xs font-bold text-slate-900">
-                EU Annex 16 / 21 CFR Part 11 Escalation
+              <div className="text-xs font-bold tracking-tight text-white">
+                Ready for Quality Review?
               </div>
-              <p className="text-[11px] text-slate-600">
-                Route {detail.summary.id} telemetry &amp; freeze/TOR state into
-                tamper-evident QA Quarantine Queue.
+              <p className="text-[11px] text-slate-400">
+                Send {detail.summary.id} to human QA sign-off &amp; audit trail.
               </p>
             </div>
 
             <button
               type="button"
               onClick={handleEscalateToQa}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#0f172a] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+              className="inline-flex items-center gap-2 rounded-xl bg-orange-500 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition-all duration-200 hover:bg-orange-400 hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-400"
             >
               Open QA Quarantine Dossier →
             </button>

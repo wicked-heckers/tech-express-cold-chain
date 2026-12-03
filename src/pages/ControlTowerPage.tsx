@@ -99,6 +99,7 @@ export function ControlTowerPage() {
     isLoading,
   } = useAppState();
   const [statusFilter, setStatusFilter] = useState<ShipmentFilterKey>('ALL');
+  const [showOnboarding, setShowOnboarding] = useState(true);
 
   const handleSelectShipment = useCallback(
     (shipmentId: string) => {
@@ -126,6 +127,36 @@ export function ControlTowerPage() {
   return (
     <div className="space-y-4">
       <h1 className="sr-only">Live Control Tower</h1>
+
+      {/* First-Time User Quick-Start Strip */}
+      {showOnboarding && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white/95 px-4 py-2.5 text-xs text-slate-700 shadow-2xs animate-rise">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center rounded-full bg-orange-50 px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-wider text-orange-600">
+              Quick Guide
+            </span>
+            <span className="font-medium text-slate-700">
+              Click any truck on the map or a shipment card on the right to inspect live cold-chain safety, or check a new dispatch first.
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => navigate('/pre-dispatch')}
+              className="rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-800 transition-colors hover:bg-slate-200"
+            >
+              Try Pre-Dispatch Check →
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowOnboarding(false)}
+              className="rounded-lg px-2 py-1 text-[11px] font-medium text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Top 4 Minimalist KPI Cards */}
       <section

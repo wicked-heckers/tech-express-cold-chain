@@ -92,11 +92,14 @@ export function AciCoverageChart({ aci, className }: AciCoverageChartProps) {
   return (
     <section
       aria-label="Adaptive Conformal Inference Coverage Comparison"
-      className={cn(
-        'rounded-xl border border-slate-200 bg-white p-4 shadow-xs',
-        className,
-      )}
+      className={cn('surface-card p-4', className)}
     >
+      <div className="mb-2.5 flex items-center justify-between gap-2">
+        <span className="text-xs font-bold tracking-tight text-slate-900">
+          AI Forecast Reliability Under Weather Shifts
+        </span>
+        <span className="text-[11px] text-slate-500">Higher % = Safer Margins</span>
+      </div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div
           className={cn(

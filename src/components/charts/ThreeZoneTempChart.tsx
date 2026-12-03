@@ -213,10 +213,7 @@ export function ThreeZoneTempChart({
   return (
     <section
       aria-label="Three-Zone Thermal Telemetry Chart"
-      className={cn(
-        'rounded-xl border border-slate-200 bg-white p-4 shadow-xs',
-        className,
-      )}
+      className={cn('surface-card p-4', className)}
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -274,7 +271,8 @@ export function ThreeZoneTempChart({
               strokeWidth={1.75}
               label={{
                 value: '0°C Hard Freeze Lockout',
-                position: 'insideBottomRight',
+                position: 'insideTopLeft',
+                dy: -6,
                 fill: '#DC2626',
                 fontSize: 11,
                 fontWeight: 700,

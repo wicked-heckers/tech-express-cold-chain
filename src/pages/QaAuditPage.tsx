@@ -278,6 +278,9 @@ export function QaAuditPage() {
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-950">
             QA Disposition &amp; GxP Audit Trail
           </h1>
+          <p className="mt-1 text-xs text-slate-500">
+            Clean shipments auto-pass in Lane 1; flagged batches wait in Lane 2 for a human QA decision.
+          </p>
         </div>
 
         {/* Two-Lane Queue Tabs */}
