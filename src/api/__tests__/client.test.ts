@@ -286,7 +286,8 @@ describe('API Resilience Client (src/api/client.ts)', () => {
     const liveShipments = await getShipments();
     expect(liveShipments.shipments).toHaveLength(1);
 
-    // LIVE PDF blob download
+    // LIVE PDF blob download (deferred revoke to avoid browser download race)
+    vi.useFakeTimers();
     const createObjectURL = vi.fn(() => 'blob:http://localhost:5173/alcoa-pdf');
     const revokeObjectURL = vi.fn();
     vi.stubGlobal('URL', {
@@ -304,8 +305,40 @@ describe('API Resilience Client (src/api/client.ts)', () => {
     expect(pdf.url).toBe('blob:http://localhost:5173/alcoa-pdf');
     expect(pdf.filename).toBe('ALCOA_Audit_SHP-NH16-004.pdf');
     pdf.revoke();
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
     expect(revokeObjectURL).toHaveBeenCalledWith(
       'blob:http://localhost:5173/alcoa-pdf',
     );
+  });
+
+  it('synthesizes clean SAFE telemetry, emerald opsBanner, 100% TOR, and scaled ACI interval when creating a vip_pcm_5c shipment', async () => {
+    const created = await createShipment({
+      biologicId: 'trastuzumab',
+      corridorId: 'NH-16',
+      packagingTier: 'vip_pcm_5c',
+      departureWindow: 'daytime',
+      nablValid: true,
+      origin: 'Kolkata Central Pharma CFA',
+      destination: 'AHPGIC Cuttack',
+    });
+
+    expect(created.summary.status).toBe('SAFE');
+    expect(created.summary.rtaLowHours).toBe(59.6);
+    expect(created.antiTamper.torRemainingPct).toBe(100);
+    expect(created.antiTamper.torConsumedPct).toBe(0);
+    expect(created.opsBanner).not.toBeNull();
+    expect(created.opsBanner?.severity).toBe('emerald');
+    expect(created.opsBanner?.title).toBe(
+      'NOMINAL THERMAL ENVELOPE — ACTIVE TRANSIT',
+    );
+    expect(created.opsBanner?.detail).not.toContain('14.3h');
+    expect(created.opsBanner?.detail).toContain('59.6h');
+    expect(created.aci.rtaIntervalHours[0]).toBeGreaterThan(40);
+    expect(created.hardFreezeLockout).toBe(false);
+    expect(created.uspMktPass).toBe(true);
+    const lastPoint = created.telemetrySeries.at(-1);
+    expect(lastPoint?.glycolCoreC).toBe(created.summary.coreTempC);
+    expect(lastPoint?.evapAirC).toBe(created.summary.airTempC);
   });
 });

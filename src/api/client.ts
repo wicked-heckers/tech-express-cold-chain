@@ -247,6 +247,34 @@ function evaluatePreDispatchReplay(body: PreDispatchRequest): PreDispatchEvaluat
   return buildDeterministicPreDispatch(body);
 }
 
+function buildSynthesizedOpsBanner(
+  summary: ShipmentSummary,
+): ShipmentDetail['opsBanner'] {
+  if (summary.status === 'SAFE') {
+    return {
+      severity: 'emerald',
+      title: 'NOMINAL THERMAL ENVELOPE — ACTIVE TRANSIT',
+      detail: `Cleared ${summary.rtaLowHours.toFixed(1)}h RTA vs. ${summary.rttHighHours.toFixed(1)}h transit on ${summary.corridorLabel}.`,
+    };
+  }
+  if (summary.status === 'LOCKED') {
+    return {
+      severity: 'crimson',
+      title: summary.freezeLocked
+        ? 'HARD FREEZE LOCKOUT — IMMEDIATE QUARANTINE'
+        : 'COMPLIANCE LOCKOUT — PROBE / NABL HOLD',
+      detail: summary.freezeLocked
+        ? `Core temperature ${summary.coreTempC.toFixed(2)}°C breached freeze threshold on ${summary.corridorLabel}.`
+        : `Calibration or compliance lock active on ${summary.corridorLabel}; hold batch for QA inspection.`,
+    };
+  }
+  return {
+    severity: 'amber',
+    title: `THERMAL BUFFER WATCH — ${summary.corridorLabel.toUpperCase()}`,
+    detail: `RTA ${summary.rtaLowHours.toFixed(1)}h vs. ${summary.rttHighHours.toFixed(1)}h transit target; continuous ACI monitoring active.`,
+  };
+}
+
 function synthesizeShipmentDetailFromSummary(
   summary: ShipmentSummary,
 ): ShipmentDetail {
@@ -255,10 +283,55 @@ function synthesizeShipmentDetailFromSummary(
     replaySnapshots.shipmentDetails[templateId] ??
       Object.values(replaySnapshots.shipmentDetails)[0],
   );
+  const nominalSeriesSource =
+    summary.status === 'SAFE' && template.summary.status !== 'SAFE'
+      ? (replaySnapshots.shipmentDetails['SHP-NH19-002']?.telemetrySeries ??
+        template.telemetrySeries)
+      : template.telemetrySeries;
+  const telemetrySeries = cloneData(nominalSeriesSource);
+  if (telemetrySeries.length > 0) {
+    const lastIndex = telemetrySeries.length - 1;
+    telemetrySeries[lastIndex] = {
+      ...telemetrySeries[lastIndex],
+      glycolCoreC: summary.coreTempC,
+      evapAirC: summary.airTempC,
+    };
+  }
+
+  const isSafe = summary.status === 'SAFE';
+  const uspMktC = isSafe
+    ? Number(Math.min(7.5, Math.max(2.5, summary.coreTempC - 0.12)).toFixed(2))
+    : summary.status === 'LOCKED'
+      ? Number(summary.coreTempC.toFixed(2))
+      : Number(Math.max(2.0, summary.coreTempC - 0.12).toFixed(2));
+  const uspMktPass = isSafe
+    ? true
+    : !summary.freezeLocked && summary.coreTempC >= 2 && summary.coreTempC <= 8;
+
   return {
     ...template,
     summary: cloneData(summary),
+    activeScenario: 'reset',
+    opsBanner: buildSynthesizedOpsBanner(summary),
+    uspMktC,
+    uspMktPass,
     hardFreezeLockout: summary.freezeLocked,
+    telemetrySeries,
+    antiTamper: {
+      ...template.antiTamper,
+      physicsResidualCPerHr: isSafe
+        ? 0.4
+        : template.antiTamper.physicsResidualCPerHr,
+      torRemainingPct: summary.torRemainingPct,
+      torConsumedPct: Math.max(0, 100 - summary.torRemainingPct),
+    },
+    aci: {
+      ...template.aci,
+      rtaIntervalHours: [
+        Number((summary.rtaLowHours * 0.92).toFixed(1)),
+        Number((summary.rtaHours * 1.08).toFixed(1)),
+      ],
+    },
   };
 }
 
@@ -560,7 +633,9 @@ export function downloadAuditPdf(id: string): Promise<AuditPdfDownload> {
       return {
         url,
         filename,
-        revoke: () => URL.revokeObjectURL(url),
+        revoke: () => {
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        },
       };
     },
     () => ({

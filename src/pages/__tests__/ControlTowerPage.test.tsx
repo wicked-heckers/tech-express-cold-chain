@@ -216,4 +216,13 @@ describe('ControlTowerPage', () => {
       within(feedRegion).getByRole('button', { name: /SHP-NH16-004/i }),
     ).toBeInTheDocument();
   });
+
+  it('gives the CorridorMap wrapper an explicit mobile/tablet height (h-[460px]) below lg breakpoint', async () => {
+    await renderControlTower();
+
+    const mapWrapper = screen.getByTestId('mock-corridor-map').parentElement;
+    expect(mapWrapper).not.toBeNull();
+    expect(mapWrapper).toHaveClass('h-[460px]', 'lg:h-[calc(100vh-17.5rem)]');
+    expect(mapWrapper).not.toHaveClass('min-h-[420px]');
+  });
 });

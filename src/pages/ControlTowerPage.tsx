@@ -207,7 +207,7 @@ export function ControlTowerPage() {
 
       {/* Main Split: 68% Corridor Map + 32% Live Shipment Feed */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-        <div className="lg:col-span-8 rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden min-h-[420px] lg:h-[calc(100vh-17.5rem)]">
+        <div className="lg:col-span-8 rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden h-[460px] lg:h-[calc(100vh-17.5rem)]">
           <CorridorMap
             shipments={shipments}
             mode={mode}

@@ -53,6 +53,13 @@ export type CorridorLayerKey =
 
 type LayerVisibilityState = Record<CorridorLayerKey, boolean>;
 
+const LAYER_TO_POPUP_KIND: Record<CorridorLayerKey, ActivePopup['kind']> = {
+  gdpRooms: 'gdpRoom',
+  potatoStores: 'potatoStore',
+  deadZones: 'deadZone',
+  imdHazards: 'imdHazard',
+};
+
 type ActivePopup =
   | {
       kind: 'gdpRoom';
@@ -373,9 +380,22 @@ export function CorridorMap({
     return ids;
   }, [layers.deadZones, layers.imdHazards]);
 
-  const toggleLayer = useCallback((key: CorridorLayerKey) => {
-    setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
-  }, []);
+  const toggleLayer = useCallback(
+    (key: CorridorLayerKey) => {
+      const nextEnabled = !layers[key];
+      setLayers((prev) => ({ ...prev, [key]: nextEnabled }));
+      if (!nextEnabled) {
+        const popupKindToClear = LAYER_TO_POPUP_KIND[key];
+        setActivePopup((currentPopup) =>
+          currentPopup?.kind === popupKindToClear ? null : currentPopup,
+        );
+        if (key === 'deadZones') {
+          setHoveredDeadZone(null);
+        }
+      }
+    },
+    [layers],
+  );
 
   const handleMapClick = useCallback((event: MapMouseEvent) => {
     const feature = event.features?.[0];

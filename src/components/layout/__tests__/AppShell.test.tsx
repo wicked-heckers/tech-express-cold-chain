@@ -208,13 +208,17 @@ describe('AppShell and TopStatusBar', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
-  it('renders the fixed Scientific Honesty Strip footer verbatim', async () => {
+  it('renders the fixed Scientific Honesty Strip footer verbatim without truncation', async () => {
     await renderShell('/');
 
     const footer = screen.getByRole('contentinfo');
     expect(footer).toHaveTextContent(
       'Two-node enthalpy physics + live Open-Meteo meteorology • Baselines triangulated from published Indian audits (Murhekar et al. Bull WHO) • ML residuals locked pending 60-day shadow pilot.',
     );
+    const stripParagraph = footer.querySelector('p');
+    expect(stripParagraph).not.toBeNull();
+    expect(stripParagraph).not.toHaveClass('truncate');
+    expect(stripParagraph).toHaveClass('leading-snug');
   });
 
   it('renders all 5 routes via AppRoutes and redirects unknown routes to /', async () => {

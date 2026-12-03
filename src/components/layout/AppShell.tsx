@@ -153,7 +153,7 @@ export function AppShell({ children }: AppShellProps) {
         </main>
 
         <footer className="shrink-0 border-t border-slate-200 bg-white/95 px-5 py-2 text-xs text-slate-600">
-          <p className="truncate" title={SCIENTIFIC_HONESTY_TEXT}>
+          <p className="leading-snug" title={SCIENTIFIC_HONESTY_TEXT}>
             {SCIENTIFIC_HONESTY_TEXT}
           </p>
         </footer>

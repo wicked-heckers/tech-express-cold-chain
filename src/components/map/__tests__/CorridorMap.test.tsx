@@ -389,4 +389,43 @@ describe('CorridorMap', () => {
     expect(onSelectShipment).toHaveBeenCalledTimes(1);
     expect(onSelectShipment).toHaveBeenCalledWith(lockedShipment.id);
   });
+
+  it('clears an open popup when its layer is toggled off and clears hovered dead zone when 4G Dead Zones is toggled off', () => {
+    render(
+      <CorridorMap
+        shipments={SAMPLE_SHIPMENTS}
+        onSelectShipment={vi.fn()}
+        mode="REPLAY"
+      />,
+    );
+
+    // Open a GDP Cold Room popup
+    fireEvent.click(
+      screen.getByRole('button', { name: /Tata Medical Center Kolkata/i }),
+    );
+    expect(screen.getByTestId('map-popup')).toBeInTheDocument();
+
+    // Toggling an unrelated layer off leaves the GDP Cold Room popup open
+    fireEvent.click(
+      screen.getByRole('switch', { name: /Blacklisted Potato Stores/i }),
+    );
+    expect(screen.getByTestId('map-popup')).toBeInTheDocument();
+
+    // Toggling GDP Cold Rooms off clears the open popup
+    fireEvent.click(screen.getByRole('switch', { name: /GDP Cold Rooms/i }));
+    expect(screen.queryByTestId('map-popup')).not.toBeInTheDocument();
+
+    // Hover and open a 4G Dead Zone popup, then toggle 4G Dead Zones off
+    const deadZoneBtn = screen.getByRole('button', {
+      name: /Kandhamal Telecom Shadow Belt/i,
+    });
+    fireEvent.mouseEnter(deadZoneBtn);
+    fireEvent.click(deadZoneBtn);
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.getByTestId('map-popup')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('switch', { name: /4G Dead Zones/i }));
+    expect(screen.queryByTestId('map-popup')).not.toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
 });
