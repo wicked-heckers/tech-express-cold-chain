@@ -4,6 +4,7 @@ import { AppShell } from './components/layout/AppShell';
 import { AppStateProvider } from './context/AppStateContext';
 import { ControlTowerPage } from './pages/ControlTowerPage';
 import { PreDispatchGatePage } from './pages/PreDispatchGatePage';
+import { QaAuditPage } from './pages/QaAuditPage';
 import { ShipmentSimulatorPage } from './pages/ShipmentSimulatorPage';
 
 interface RoutePlaceholderProps {
@@ -37,16 +38,7 @@ export function AppRoutes() {
         <Route path="/" element={<ControlTowerPage />} />
         <Route path="/pre-dispatch" element={<PreDispatchGatePage />} />
         <Route path="/shipments/:id" element={<ShipmentSimulatorPage />} />
-        <Route
-          path="/qa-audit"
-          element={
-            <RoutePlaceholder
-              eyebrow="EU Annex 16 / 21 CFR Part 11"
-              title="QA Disposition & GxP Audit Trail"
-              description="Lane 1 zero-touch release queue, Lane 2 mandatory quarantine holds, and SHA-256 ALCOA+ audit chain mount here."
-            />
-          }
-        />
+        <Route path="/qa-audit" element={<QaAuditPage />} />
         <Route
           path="/analytics"
           element={

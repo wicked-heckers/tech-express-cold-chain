@@ -116,6 +116,25 @@ describe('TX-BPH-02 BioShield East workspace smoke test', () => {
     ).toBeInTheDocument();
   });
 
+  it('renders QaAuditPage on /qa-audit route', async () => {
+    render(
+      <AppStateProvider initialMode="REPLAY">
+        <MemoryRouter initialEntries={['/qa-audit']}>
+          <AppRoutes />
+        </MemoryRouter>
+      </AppStateProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('qa-dossier-panel')).toBeInTheDocument();
+    });
+
+    expect(
+      screen.getByRole('heading', { name: /QA Disposition & GxP Audit Trail/i }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('CHAIN INTEGRITY VERIFIED')).toBeInTheDocument();
+  });
+
   it('merges conditional and conflicting Tailwind classes via cn', () => {
     const isLocked = true;
     const isSafe = false;
