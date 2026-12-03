@@ -1,0 +1,583 @@
+import { getBiologicProfile } from '../data/biologics';
+import { CORRIDOR_METADATA } from '../data/corridors';
+import replaySnapshotsRaw from '../data/replaySnapshots.json';
+import {
+  buildSignedAuditEntry,
+  formatIstTimestamp,
+  verifyHashChainLinkage,
+} from '../lib/hashChain';
+import type {
+  AppMode,
+  AuditHashEntry,
+  CorridorId,
+  CreateShipmentRequest,
+  PreDispatchEvaluation,
+  PreDispatchRequest,
+  QaDossier,
+  QaSignOffRequest,
+  ReplaySnapshotsData,
+  ShipmentDetail,
+  ShipmentStatus,
+  ShipmentSummary,
+  StressScenarioId,
+} from './types';
+
+const REQUEST_TIMEOUT_MS = 4_000;
+const FALLBACK_TOAST_MESSAGE = 'Network timeout — switched to Replay Snapshot';
+const NABL_LOCK_TITLE = 'NABL CALIBRATION LOCKED';
+const NABL_LOCK_REASON =
+  'ISO 17025 / NABL certificate expired — probe pairing blocked cryptographically';
+
+const replaySnapshots = replaySnapshotsRaw as unknown as ReplaySnapshotsData;
+
+const CORRIDOR_TEMPLATE_ID: Record<CorridorId, string> = {
+  'NH-16': 'SHP-NH16-001',
+  'NH-19': 'SHP-NH19-002',
+  'NH-12-27': 'SHP-NH12-003',
+};
+
+const CORRIDOR_IRRADIANCE_WM2: Record<CorridorId, number> = {
+  'NH-16': 942,
+  'NH-19': 895,
+  'NH-12-27': 810,
+};
+
+const CORRIDOR_IMD_ALERT: Record<CorridorId, string | null> = {
+  'NH-16': 'IMD Red Heat Alert: Jharsuguda–Bolangir & NH-16 Coastal',
+  'NH-19': 'IMD Orange Heat Advisory: Dhanbad–Gaya Chota Nagpur',
+  'NH-12-27': null,
+};
+
+const CORRIDOR_COORDINATES: Record<CorridorId, [number, number]> = {
+  'NH-16': [86.9336, 21.4942],
+  'NH-19': [86.4304, 23.7957],
+  'NH-12-27': [88.1411, 25.0108],
+};
+
+/** Configuration hooks for mode resolution and single-flight fallback notifications. */
+export interface ApiClientConfig {
+  getMode?: () => AppMode;
+  onAutoFallbackToReplay?: (reason: string) => void;
+}
+
+/** Handle returned for downloading or opening an ALCOA+ audit PDF report. */
+export interface AuditPdfDownload {
+  url: string;
+  filename: string;
+  revoke: () => void;
+}
+
+let modeGetter: () => AppMode = () => 'REPLAY';
+let autoFallbackHandler: ((reason: string) => void) | undefined;
+let fallbackNotified = false;
+let inFlightLiveRequests = 0;
+let createdShipmentSeq = 100;
+
+const createdShipments = new Map<string, ShipmentDetail>();
+const signedDossiers = new Map<string, QaDossier>();
+
+function cloneData<T>(value: T): T {
+  return structuredClone(value);
+}
+
+function getApiBaseUrl(): string {
+  const configured = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+  return configured.replace(/\/+$/, '');
+}
+
+/**
+ * Configures the API client mode provider and auto-fallback callback,
+ * resetting single-flight guard and local replay session overrides.
+ */
+export function configureApiClient(config: ApiClientConfig): void {
+  if (config.getMode) {
+    modeGetter = config.getMode;
+  }
+  if ('onAutoFallbackToReplay' in config) {
+    autoFallbackHandler = config.onAutoFallbackToReplay;
+  }
+  fallbackNotified = false;
+  inFlightLiveRequests = 0;
+  createdShipments.clear();
+  signedDossiers.clear();
+}
+
+async function fetchWithTimeout(url: string, init?: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(url, {
+      ...init,
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    return response;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function notifyFallbackOnce(): void {
+  if (fallbackNotified) {
+    return;
+  }
+  fallbackNotified = true;
+  autoFallbackHandler?.(FALLBACK_TOAST_MESSAGE);
+}
+
+async function executeWithFallback<T>(
+  liveRequest: () => Promise<T>,
+  replayFallback: () => Promise<T> | T,
+): Promise<T> {
+  if (modeGetter() === 'REPLAY') {
+    if (inFlightLiveRequests === 0) {
+      fallbackNotified = false;
+    }
+    return await replayFallback();
+  }
+
+  inFlightLiveRequests += 1;
+  try {
+    const result = await liveRequest();
+    fallbackNotified = false;
+    return result;
+  } catch {
+    notifyFallbackOnce();
+    return await replayFallback();
+  } finally {
+    inFlightLiveRequests = Math.max(0, inFlightLiveRequests - 1);
+  }
+}
+
+async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (init?.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  const response = await fetchWithTimeout(`${getApiBaseUrl()}${path}`, {
+    ...init,
+    headers,
+  });
+  return (await response.json()) as T;
+}
+
+function buildPreDispatchKey(body: PreDispatchRequest): string {
+  const nablKey = body.nablValid ? 'valid' : 'expired';
+  return `${body.biologicId}|${body.corridorId}|${body.packagingTier}|${body.departureWindow}|${nablKey}`;
+}
+
+function applyNablLockIfExpired(
+  evaluation: PreDispatchEvaluation,
+  nablValid: boolean,
+): PreDispatchEvaluation {
+  if (nablValid) {
+    return evaluation;
+  }
+  return {
+    ...evaluation,
+    cleared: false,
+    verdictTitle: NABL_LOCK_TITLE,
+    nablLockActive: true,
+    nablLockReason: NABL_LOCK_REASON,
+  };
+}
+
+function buildDeterministicPreDispatch(
+  body: PreDispatchRequest,
+): PreDispatchEvaluation {
+  const key = buildPreDispatchKey(body);
+  const template = cloneData(
+    replaySnapshots.preDispatch.default ??
+      Object.values(replaySnapshots.preDispatch)[0],
+  );
+  const corridor = CORRIDOR_METADATA[body.corridorId];
+  const matchedTier = template.holdoverComparison.find(
+    (row) => row.tierId === body.packagingTier,
+  );
+  const baseRta = matchedTier?.easternIndia52CHours ?? 14.3;
+  const corridorBonus =
+    body.corridorId === 'NH-19' ? 2.8 : body.corridorId === 'NH-12-27' ? 4.4 : 0;
+  const departureBonus = body.departureWindow === 'overnight' ? 11.1 : 0;
+  const rtaLowHours = Number((baseRta + corridorBonus + departureBonus).toFixed(1));
+  const rttHighHours = corridor.rttHighHours;
+  const bufferHours = 6.0;
+  const cleared = body.nablValid && rtaLowHours >= rttHighHours + bufferHours;
+  const comparator = cleared ? '≥' : '<';
+
+  const evaluation: PreDispatchEvaluation = {
+    key,
+    cleared,
+    verdictTitle: cleared ? 'CLEARED FOR DISPATCH' : 'DISPATCH BLOCKED',
+    verdictDetail: `${rtaLowHours.toFixed(1)}h RTA ${comparator} ${rttHighHours.toFixed(1)}h Transit + ${bufferHours.toFixed(1)}h Buffer`,
+    rtaLowHours,
+    rttHighHours,
+    bufferHours,
+    nablLockActive: false,
+    weather: {
+      peakAmbientC: corridor.peakAmbientC,
+      shortwaveIrradianceWm2: CORRIDOR_IRRADIANCE_WM2[body.corridorId],
+      imdAlertFlag: CORRIDOR_IMD_ALERT[body.corridorId],
+      corridorLabel: corridor.label,
+    },
+    holdoverComparison: template.holdoverComparison,
+  };
+
+  return applyNablLockIfExpired(evaluation, body.nablValid);
+}
+
+function evaluatePreDispatchReplay(body: PreDispatchRequest): PreDispatchEvaluation {
+  const key = buildPreDispatchKey(body);
+  const cached = replaySnapshots.preDispatch[key];
+  if (cached) {
+    return applyNablLockIfExpired(cloneData(cached), body.nablValid);
+  }
+  return buildDeterministicPreDispatch(body);
+}
+
+function synthesizeShipmentDetailFromSummary(
+  summary: ShipmentSummary,
+): ShipmentDetail {
+  const templateId = CORRIDOR_TEMPLATE_ID[summary.corridorId];
+  const template = cloneData(
+    replaySnapshots.shipmentDetails[templateId] ??
+      Object.values(replaySnapshots.shipmentDetails)[0],
+  );
+  return {
+    ...template,
+    summary: cloneData(summary),
+    hardFreezeLockout: summary.freezeLocked,
+  };
+}
+
+function resolveReplayShipmentDetail(id: string): ShipmentDetail {
+  const created = createdShipments.get(id);
+  if (created) {
+    return cloneData(created);
+  }
+
+  const snapshotDetail = replaySnapshots.shipmentDetails[id];
+  if (snapshotDetail) {
+    return cloneData(snapshotDetail);
+  }
+
+  const summary = replaySnapshots.shipments.find((item) => item.id === id);
+  if (summary) {
+    return synthesizeShipmentDetailFromSummary(summary);
+  }
+
+  throw new Error(`Shipment not found in replay snapshots: ${id}`);
+}
+
+function createReplayShipment(body: CreateShipmentRequest): ShipmentDetail {
+  createdShipmentSeq += 1;
+  const suffix = String(createdShipmentSeq);
+  const corridorSlug = body.corridorId.replace(/-/g, '');
+  const id = `SHP-${corridorSlug}-${suffix}`;
+  const biologic = getBiologicProfile(body.biologicId);
+  const corridor = CORRIDOR_METADATA[body.corridorId];
+  const evaluation = evaluatePreDispatchReplay(body);
+
+  const status: ShipmentStatus = !body.nablValid
+    ? 'LOCKED'
+    : evaluation.cleared
+      ? 'SAFE'
+      : 'WARNING';
+
+  const summary: ShipmentSummary = {
+    id,
+    lotId: `LOT-${body.biologicId.slice(0, 3).toUpperCase()}-2026-${suffix}`,
+    biologicId: body.biologicId,
+    biologicName: biologic.name,
+    corridorId: body.corridorId,
+    corridorLabel: corridor.label,
+    origin: body.origin?.trim() || 'Kolkata Central Pharma CFA',
+    destination:
+      body.destination?.trim() ||
+      `${corridor.waypoints[corridor.waypoints.length - 1]} Pharma CFA`,
+    packagingTier: body.packagingTier,
+    status,
+    rtaHours: evaluation.rtaLowHours,
+    rttHours: corridor.baselineTransitHours,
+    rtaLowHours: evaluation.rtaLowHours,
+    rttHighHours: evaluation.rttHighHours,
+    coreTempC: 4.35,
+    airTempC: 5.1,
+    torRemainingPct: 100,
+    freezeLocked: false,
+    tamperAlert: !body.nablValid,
+    coordinates: CORRIDOR_COORDINATES[body.corridorId],
+    etaLabel: `ETA ${corridor.baselineTransitHours.toFixed(1)}h (Dispatched)`,
+    nablCertId: `NABL-TC-${6600 + createdShipmentSeq}-KOL`,
+    nablExpiry: body.nablValid ? '2027-06-30' : '2025-12-31',
+  };
+
+  const detail = synthesizeShipmentDetailFromSummary(summary);
+  createdShipments.set(id, detail);
+  return cloneData(detail);
+}
+
+function mergeStressTestReplay(
+  id: string,
+  scenario: StressScenarioId,
+): ShipmentDetail {
+  const base = resolveReplayShipmentDetail(id);
+  const scenarioPatch =
+    replaySnapshots.stressTests[id]?.[scenario] ??
+    replaySnapshots.stressTests.default?.[scenario];
+
+  if (!scenarioPatch) {
+    return base;
+  }
+
+  const patch = cloneData(scenarioPatch);
+  const driverAlert =
+    patch.driverAlert && base.summary.corridorId === 'NH-16'
+      ? patch.driverAlert
+      : base.driverAlert;
+
+  const merged: ShipmentDetail = {
+    ...base,
+    ...patch,
+    summary: cloneData(base.summary),
+    driverAlert,
+    antiTamper: patch.antiTamper ?? base.antiTamper,
+    aci: patch.aci ?? base.aci,
+    telemetrySeries: patch.telemetrySeries ?? base.telemetrySeries,
+  };
+
+  const lastPoint = merged.telemetrySeries.at(-1);
+  if (lastPoint) {
+    merged.summary.coreTempC = lastPoint.glycolCoreC;
+    merged.summary.airTempC = lastPoint.evapAirC;
+  }
+
+  const tamperActive =
+    merged.antiTamper.doorLightState === 'OPEN / LIGHT' ||
+    merged.antiTamper.compressorCurrentA === 0;
+  merged.summary.freezeLocked = merged.hardFreezeLockout;
+  merged.summary.tamperAlert = tamperActive;
+  merged.summary.status = merged.hardFreezeLockout
+    ? 'LOCKED'
+    : merged.opsBanner?.severity === 'crimson' ||
+        merged.opsBanner?.severity === 'amber'
+      ? 'WARNING'
+      : 'SAFE';
+
+  if (patch.aci?.rtaIntervalHours) {
+    merged.summary.rtaLowHours = patch.aci.rtaIntervalHours[0];
+    merged.summary.rtaHours = patch.aci.rtaIntervalHours[0];
+  }
+
+  return merged;
+}
+
+async function submitQaSignOffReplay(
+  id: string,
+  body: QaSignOffRequest,
+  existingDossier?: QaDossier,
+): Promise<{ dossier: QaDossier; signedEntry: AuditHashEntry }> {
+  const sourceDossier =
+    existingDossier ??
+    signedDossiers.get(id) ??
+    replaySnapshots.qaQueue.find((item) => item.shipmentId === id);
+
+  if (!sourceDossier) {
+    throw new Error(`QA dossier not found in replay snapshots: ${id}`);
+  }
+
+  const dossier = cloneData(sourceDossier);
+  const signedAtIst = formatIstTimestamp();
+  const entrySummary = `QA e-signature (${body.disposition}) by ${body.qaOfficerName}: ${body.justification}`;
+  const signedEntry = await buildSignedAuditEntry(
+    dossier.hashChain,
+    'QA_ESIGNATURE',
+    entrySummary,
+    signedAtIst,
+  );
+
+  dossier.hashChain.push(signedEntry);
+  dossier.status = 'SIGNED & LOCKED';
+  dossier.chainIntegrityVerified = verifyHashChainLinkage(dossier.hashChain);
+  dossier.signedBy = body.qaOfficerName;
+  dossier.disposition = body.disposition;
+  dossier.justification = body.justification;
+  dossier.signedAtIst = signedAtIst;
+
+  signedDossiers.set(id, dossier);
+  return {
+    dossier: cloneData(dossier),
+    signedEntry,
+  };
+}
+
+/**
+ * Returns a deep clone of the bundled offline replay snapshot dataset.
+ */
+export function getReplaySnapshots(): ReplaySnapshotsData {
+  return cloneData(replaySnapshots);
+}
+
+/**
+ * Returns unit economics benchmark tiers and alert-fatigue reduction metrics for `/analytics`.
+ */
+export function getUnitEconomicsData(): ReplaySnapshotsData['unitEconomics'] {
+  return cloneData(replaySnapshots.unitEconomics);
+}
+
+/**
+ * Fetches active cold-chain shipments and control-tower KPIs (`GET /api/shipments`).
+ */
+export function getShipments(): Promise<{
+  shipments: ShipmentSummary[];
+  kpis: ReplaySnapshotsData['kpis'];
+}> {
+  return executeWithFallback(
+    () =>
+      fetchJson<{
+        shipments: ShipmentSummary[];
+        kpis: ReplaySnapshotsData['kpis'];
+      }>('/api/shipments'),
+    () => {
+      const localSummaries = Array.from(createdShipments.values()).map((detail) =>
+        cloneData(detail.summary),
+      );
+      const shipments = [...localSummaries, ...cloneData(replaySnapshots.shipments)];
+      const kpis = cloneData(replaySnapshots.kpis);
+      if (localSummaries.length > 0) {
+        kpis.activeShipments = shipments.length;
+      }
+      return { shipments, kpis };
+    },
+  );
+}
+
+/**
+ * Evaluates T-24h pre-dispatch thermal clearance and NABL probe validity (`POST /api/pre-dispatch/evaluate`).
+ */
+export function evaluatePreDispatch(
+  body: PreDispatchRequest,
+): Promise<PreDispatchEvaluation> {
+  return executeWithFallback(
+    async () => {
+      const evaluation = await fetchJson<PreDispatchEvaluation>(
+        '/api/pre-dispatch/evaluate',
+        {
+          method: 'POST',
+          body: JSON.stringify(body),
+        },
+      );
+      return applyNablLockIfExpired(evaluation, body.nablValid);
+    },
+    () => evaluatePreDispatchReplay(body),
+  );
+}
+
+/**
+ * Dispatches a cleared biologic consignment onto the active corridor tracker (`POST /api/shipments`).
+ */
+export function createShipment(
+  body: CreateShipmentRequest,
+): Promise<ShipmentDetail> {
+  return executeWithFallback(
+    () =>
+      fetchJson<ShipmentDetail>('/api/shipments', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    () => createReplayShipment(body),
+  );
+}
+
+/**
+ * Fetches 3-zone telemetry, anti-tamper state, and driver rescue alerts (`GET /api/shipments/{id}`).
+ */
+export function getShipmentDetail(id: string): Promise<ShipmentDetail> {
+  return executeWithFallback(
+    () => fetchJson<ShipmentDetail>(`/api/shipments/${encodeURIComponent(id)}`),
+    () => resolveReplayShipmentDetail(id),
+  );
+}
+
+/**
+ * Injects a red-team physics or ACI fault scenario on a shipment (`POST /api/shipments/{id}/stress-test`).
+ */
+export function runStressTest(
+  id: string,
+  scenario: StressScenarioId,
+): Promise<ShipmentDetail> {
+  return executeWithFallback(
+    () =>
+      fetchJson<ShipmentDetail>(
+        `/api/shipments/${encodeURIComponent(id)}/stress-test`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ scenario }),
+        },
+      ),
+    () => mergeStressTestReplay(id, scenario),
+  );
+}
+
+/**
+ * Fetches EU Annex 16 zero-touch and mandatory quarantine QA dossiers (`GET /api/qa/queue`).
+ */
+export function getQaQueue(): Promise<QaDossier[]> {
+  return executeWithFallback(
+    () => fetchJson<QaDossier[]>('/api/qa/queue'),
+    () =>
+      cloneData(replaySnapshots.qaQueue).map((dossier) => {
+        const signed = signedDossiers.get(dossier.shipmentId);
+        return signed ? cloneData(signed) : dossier;
+      }),
+  );
+}
+
+/**
+ * Downloads an ALCOA+ GxP PDF audit report (`GET /api/qa/{id}/report.pdf`) or falls back to the static sample PDF.
+ */
+export function downloadAuditPdf(id: string): Promise<AuditPdfDownload> {
+  const filename = `ALCOA_Audit_${id}.pdf`;
+  return executeWithFallback(
+    async () => {
+      const response = await fetchWithTimeout(
+        `${getApiBaseUrl()}/api/qa/${encodeURIComponent(id)}/report.pdf`,
+      );
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      return {
+        url,
+        filename,
+        revoke: () => URL.revokeObjectURL(url),
+      };
+    },
+    () => ({
+      url: '/sample_alcoa_report.pdf',
+      filename,
+      revoke: () => {},
+    }),
+  );
+}
+
+/**
+ * Submits a 21 CFR Part 11 QA e-signature and appends a SHA-256 chained audit entry (`POST /api/qa/{id}/sign-off`).
+ */
+export function submitQaSignOff(
+  id: string,
+  body: QaSignOffRequest,
+  existingDossier?: QaDossier,
+): Promise<{ dossier: QaDossier; signedEntry: AuditHashEntry }> {
+  return executeWithFallback(
+    () =>
+      fetchJson<{ dossier: QaDossier; signedEntry: AuditHashEntry }>(
+        `/api/qa/${encodeURIComponent(id)}/sign-off`,
+        {
+          method: 'POST',
+          body: JSON.stringify(body),
+        },
+      ),
+    () => submitQaSignOffReplay(id, body, existingDossier),
+  );
+}
