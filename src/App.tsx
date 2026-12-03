@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-
 import type { AppMode } from './api/types';
 import { AppShell } from './components/layout/AppShell';
 import { AppStateProvider } from './context/AppStateContext';
+import { ControlTowerPage } from './pages/ControlTowerPage';
 
 interface RoutePlaceholderProps {
   eyebrow: string;
@@ -42,16 +43,7 @@ export function AppRoutes() {
   return (
     <Routes>
       <Route element={<AppShell />}>
-        <Route
-          path="/"
-          element={
-            <RoutePlaceholder
-              eyebrow="Eastern India Corridor Telemetry"
-              title="Live Control Tower"
-              description="Active biologic corridor map, KPI ribbon, and live NH-16 / NH-19 / NH-12-27 shipment queue mount here."
-            />
-          }
-        />
+        <Route path="/" element={<ControlTowerPage />} />
         <Route
           path="/pre-dispatch"
           element={

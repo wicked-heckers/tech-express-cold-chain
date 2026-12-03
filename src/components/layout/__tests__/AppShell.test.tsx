@@ -1,9 +1,31 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from '../../../App';
 import { AppStateProvider, useAppState } from '../../../context/AppStateContext';
 import { AppShell } from '../AppShell';
+
+vi.mock('react-map-gl/mapbox', () => {
+  const Map = ({ children }: { children?: ReactNode }) => (
+    <div data-testid="mapbox-map">{children}</div>
+  );
+  const Source = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
+  const Layer = () => <div />;
+  const Marker = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
+  const Popup = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
+  const NavigationControl = () => <div />;
+
+  return {
+    default: Map,
+    Map,
+    Source,
+    Layer,
+    Marker,
+    Popup,
+    NavigationControl,
+  };
+});
 
 function TestShellHelper() {
   const { setActiveShipmentId, showToast, isLoading } = useAppState();

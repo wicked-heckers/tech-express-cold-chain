@@ -1,10 +1,32 @@
 import { render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import type { ReactNode } from 'react';
+import { describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { cn } from './lib/cn';
 
+vi.mock('react-map-gl/mapbox', () => {
+  const Map = ({ children }: { children?: ReactNode }) => (
+    <div data-testid="mapbox-map">{children}</div>
+  );
+  const Source = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
+  const Layer = () => <div />;
+  const Marker = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
+  const Popup = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
+  const NavigationControl = () => <div />;
+
+  return {
+    default: Map,
+    Map,
+    Source,
+    Layer,
+    Marker,
+    Popup,
+    NavigationControl,
+  };
+});
+
 describe('TX-BPH-02 BioShield East workspace smoke test', () => {
-  it('renders the TX-BPH-02 BioShield East shell root', async () => {
+  it('renders the TX-BPH-02 BioShield East shell root and live ControlTowerPage', async () => {
     render(<App initialMode="REPLAY" />);
 
     await waitFor(() => {
@@ -14,6 +36,10 @@ describe('TX-BPH-02 BioShield East workspace smoke test', () => {
     expect(screen.getByText(/TX-BPH-02 BioShield East/i)).toBeInTheDocument();
     expect(
       screen.getByRole('heading', { name: /Live Control Tower/i }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Active Shipments')).toBeInTheDocument();
+    expect(
+      screen.getByRole('region', { name: /Live Shipment Feed/i }),
     ).toBeInTheDocument();
   });
 
