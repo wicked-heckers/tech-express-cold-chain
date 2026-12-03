@@ -1,0 +1,45 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 461 >>
+stream
+BT
+/F1 13 Tf
+50 740 Td
+(TX-BPH-02 BioShield East - ALCOA+ Cold Chain GxP Audit Report (Replay Snapshot)) Tj
+0 -26 Td
+/F1 10 Tf
+(Corridors: NH-16 Coastal | NH-19 Chota Nagpur | NH-12/27 Northeast) Tj
+0 -18 Td
+(Compliance: 21 CFR Part 11 | EU Annex 16 | CDSCO Schedule M | WHO GDP) Tj
+0 -18 Td
+(Dead-Zone Flash Sync: 142/142 Records Synced - 0 Gaps | NABL ISO/IEC 17025) Tj
+0 -18 Td
+(SHA-256 Audit Ledger: VERIFIED | Modeled Loss Prevented: INR 26.40L / mo) Tj
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000000753 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+823
+%%EOF
