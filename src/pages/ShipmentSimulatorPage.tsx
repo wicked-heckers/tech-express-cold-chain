@@ -15,9 +15,11 @@ import {
   Zap,
 } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { getShipmentRescueNodes } from '../api/client';
 import type {
   DriverDiversionAlert,
   ShipmentDetail,
+  ShipmentRescueNodesResponse,
   ShipmentStatus,
   StressScenarioId,
 } from '../api/types';
@@ -195,6 +197,8 @@ export function ShipmentSimulatorPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isStressRunning, setIsStressRunning] = useState<boolean>(false);
   const [selectedLang, setSelectedLang] = useState<DriverLanguageKey>('odia');
+  const [rescueNodes, setRescueNodes] =
+    useState<ShipmentRescueNodesResponse | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -216,6 +220,29 @@ export function ShipmentSimulatorPage() {
       cancelled = true;
     };
   }, [shipmentId, setActiveShipmentId, loadShipmentDetail, mode]);
+
+  useEffect(() => {
+    if (mode !== 'LIVE' || import.meta.env.MODE === 'test' || !detail) {
+      setRescueNodes(null);
+      return;
+    }
+    let cancelled = false;
+    void getShipmentRescueNodes(shipmentId)
+      .then((res) => {
+        if (!cancelled) {
+          setRescueNodes(res);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    mode,
+    shipmentId,
+    detail?.summary.coordinates[0],
+    detail?.summary.coordinates[1],
+  ]);
 
   async function handleStressTest(scenario: StressScenarioId) {
     if (isStressRunning) {
@@ -742,14 +769,34 @@ export function ShipmentSimulatorPage() {
               </span>
             </div>
 
-            <div className="mt-3 rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950">
-              <span className="font-bold">Nearest Verified GDP Hub: </span>
-              <span className="font-semibold">
-                {detail.driverAlert.nearestGdpHub} — {detail.driverAlert.distanceKm}{' '}
-                km
-              </span>{' '}
-              • {detail.driverAlert.excludedWarning}
-            </div>
+            {rescueNodes?.rural_rescue_desert ? (
+              <div className="mt-3 rounded-xl border border-red-200/90 bg-red-50/90 px-3 py-2 text-xs text-red-900">
+                <span className="font-bold">
+                  Rural Rescue Desert Detected (150 km):{' '}
+                </span>
+                <span>
+                  {rescueNodes.fallback_action.replaceAll('_', ' ')} •{' '}
+                  {rescueNodes.excluded_agri_count} nearby agri/potato cold stores
+                  excluded by GDP filter
+                  {rescueNodes.insurance_evidence
+                    ? ` • ${rescueNodes.insurance_evidence.scheme}`
+                    : ''}
+                </span>
+              </div>
+            ) : (
+              <div className="mt-3 rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950">
+                <span className="font-bold">Nearest Verified GDP Hub: </span>
+                <span className="font-semibold">
+                  {rescueNodes?.verified_gdp_nodes?.[0]
+                    ? `${rescueNodes.verified_gdp_nodes[0].name} — ${rescueNodes.verified_gdp_nodes[0].road_distance_km.toFixed(1)} km (ETA ${rescueNodes.verified_gdp_nodes[0].eta_hours.toFixed(1)}h, ${rescueNodes.verified_gdp_nodes[0].backup_dg_hours}h DG)`
+                    : `${detail.driverAlert.nearestGdpHub} — ${detail.driverAlert.distanceKm} km`}
+                </span>{' '}
+                •{' '}
+                {rescueNodes
+                  ? `${rescueNodes.excluded_agri_count} agri/potato stores excluded`
+                  : detail.driverAlert.excludedWarning}
+              </div>
+            )}
 
             {/* Interactive Language Tabs */}
             <div

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -20,8 +20,8 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { getUnitEconomicsData } from '../api/client';
-import type { UnitEconomicsTier } from '../api/types';
+import { getUnitEconomicsData, getUnitEconomicsLive } from '../api/client';
+import type { UnitEconomicsResponse, UnitEconomicsTier } from '../api/types';
 import { cn } from '../lib/cn';
 
 const GLOBAL_TRACKER_BENCHMARK_COST = '₹6,000';
@@ -104,11 +104,30 @@ function AlertFatigueTooltip({ active, payload }: AlertTooltipProps) {
  * reduction via physics + Adaptive Conformal Inference triage.
  */
 export function UnitEconomicsPage() {
-  const unitEconomics = useMemo(() => getUnitEconomicsData(), []);
+  const [unitEconomics, setUnitEconomics] = useState<UnitEconomicsResponse>(() =>
+    getUnitEconomicsData(),
+  );
   const [selectedTierId, setSelectedTierId] = useState<string>(
     () => unitEconomics.tiers[0]?.tierId ?? 'tier-1',
   );
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  useEffect(() => {
+    if (import.meta.env.MODE === 'test') {
+      return;
+    }
+    let cancelled = false;
+    void getUnitEconomicsLive()
+      .then((next) => {
+        if (!cancelled) {
+          setUnitEconomics(next);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   function handleTabKeyDown(
     event: KeyboardEvent<HTMLButtonElement>,
@@ -225,6 +244,46 @@ export function UnitEconomicsPage() {
           </div>
         </div>
       </header>
+
+      {unitEconomics.liveFleet ? (
+        <section
+          aria-label="Live Fleet Telemetry & Protected Valuation"
+          className="grid grid-cols-2 lg:grid-cols-4 gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4"
+        >
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-700">
+              Live Fleet Batches
+            </p>
+            <p className="mt-0.5 text-lg font-bold text-slate-950 tabular-telemetry">
+              {unitEconomics.liveFleet.activeShipments} active ({unitEconomics.liveFleet.lockedShipments} locked)
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-700">
+              Live Protected Value
+            </p>
+            <p className="mt-0.5 text-lg font-bold text-emerald-800 tabular-telemetry">
+              ₹{unitEconomics.liveFleet.protectedValueLakhs.toFixed(2)}L
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-700">
+              DB Telemetry Packets
+            </p>
+            <p className="mt-0.5 text-lg font-bold text-slate-950 tabular-telemetry">
+              {unitEconomics.liveFleet.totalTelemetryRecords} records
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-700">
+              Live Alert Suppression
+            </p>
+            <p className="mt-0.5 text-lg font-bold text-emerald-800 tabular-telemetry">
+              {unitEconomics.liveFleet.alertSuppressionPct.toFixed(1)}% ({unitEconomics.liveFleet.totalAlerts} alerts)
+            </p>
+          </div>
+        </section>
+      ) : null}
 
       {/* 4-Tier Shipment Cost Switcher + Breakdown Panel */}
       <section

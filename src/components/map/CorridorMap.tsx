@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Flame,
@@ -18,7 +18,13 @@ import Map, {
   Source,
   type MapMouseEvent,
 } from 'react-map-gl/mapbox';
-import type { AppMode, ShipmentStatus, ShipmentSummary } from '../../api/types';
+import { getMapLayers } from '../../api/client';
+import type {
+  AppMode,
+  MapLayersResponse,
+  ShipmentStatus,
+  ShipmentSummary,
+} from '../../api/types';
 import {
   BLACKLISTED_POTATO_STORES_GEOJSON,
   CORRIDOR_ROUTES_GEOJSON,
@@ -363,6 +369,33 @@ export function CorridorMap({
   const [hoveredDeadZone, setHoveredDeadZone] =
     useState<DeadZoneProperties | null>(null);
   const [cursor, setCursor] = useState<'grab' | 'pointer'>('grab');
+  const [mapLayers, setMapLayers] = useState<MapLayersResponse>(() => ({
+    gdpColdRooms: GDP_COLD_ROOMS_GEOJSON,
+    blacklistedPotatoStores: BLACKLISTED_POTATO_STORES_GEOJSON,
+    imdHazards: IMD_HEAT_CYCLONE_GEOJSON,
+  }));
+
+  useEffect(() => {
+    if (mode !== 'LIVE' || import.meta.env.MODE === 'test') {
+      setMapLayers({
+        gdpColdRooms: GDP_COLD_ROOMS_GEOJSON,
+        blacklistedPotatoStores: BLACKLISTED_POTATO_STORES_GEOJSON,
+        imdHazards: IMD_HEAT_CYCLONE_GEOJSON,
+      });
+      return;
+    }
+    let cancelled = false;
+    void getMapLayers()
+      .then((nextLayers) => {
+        if (!cancelled) {
+          setMapLayers(nextLayers);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [mode]);
 
   const resolvedToken =
     mapboxToken !== undefined ? mapboxToken : import.meta.env.VITE_MAPBOX_TOKEN;
@@ -615,7 +648,7 @@ export function CorridorMap({
             <Source
               id="imd-hazards"
               type="geojson"
-              data={IMD_HEAT_CYCLONE_GEOJSON}
+              data={mapLayers.imdHazards}
             >
               <Layer
                 id="imd-hazards-fill"
@@ -646,12 +679,13 @@ export function CorridorMap({
                 }}
               />
             </Source>
-            {IMD_HEAT_CYCLONE_GEOJSON.features.map((feature) => {
+            {mapLayers.imdHazards.features.map((feature) => {
               const [lng, lat] = getPolygonCentroid(
                 feature.geometry.coordinates[0],
               );
               const props = feature.properties;
               const isRed = props.severity === 'RED';
+              const heatTempMatch = props.name.match(/^\d+(?:\.\d+)?°C/)?.[0];
               return (
                 <Marker
                   key={props.id}
@@ -687,7 +721,9 @@ export function CorridorMap({
                       />
                     )}
                     <span>
-                      {props.hazardType === 'heatwave' ? '46.2°C Heat' : 'Cyclone Arnab'}
+                      {props.hazardType === 'heatwave'
+                        ? `${heatTempMatch ?? '46.2°C'} Heat`
+                        : 'Cyclone Arnab'}
                     </span>
                   </button>
                 </Marker>
@@ -702,7 +738,7 @@ export function CorridorMap({
             <Source
               id="gdp-cold-rooms"
               type="geojson"
-              data={GDP_COLD_ROOMS_GEOJSON}
+              data={mapLayers.gdpColdRooms}
             >
               <Layer
                 id="gdp-cold-rooms-halo"
@@ -717,7 +753,7 @@ export function CorridorMap({
                 }}
               />
             </Source>
-            {GDP_COLD_ROOMS_GEOJSON.features.map((feature) => {
+            {mapLayers.gdpColdRooms.features.map((feature) => {
               const [lng, lat] = feature.geometry.coordinates;
               const props = feature.properties;
               return (
@@ -755,7 +791,7 @@ export function CorridorMap({
             <Source
               id="blacklisted-potato-stores"
               type="geojson"
-              data={BLACKLISTED_POTATO_STORES_GEOJSON}
+              data={mapLayers.blacklistedPotatoStores}
             >
               <Layer
                 id="blacklisted-potato-stores-halo"
@@ -770,7 +806,7 @@ export function CorridorMap({
                 }}
               />
             </Source>
-            {BLACKLISTED_POTATO_STORES_GEOJSON.features.map((feature) => {
+            {mapLayers.blacklistedPotatoStores.features.map((feature) => {
               const [lng, lat] = feature.geometry.coordinates;
               const props = feature.properties;
               return (

@@ -133,11 +133,20 @@ async def _redis_ws_listener() -> None:
             await asyncio.sleep(2.0)
 
 
+_main_loop: asyncio.AbstractEventLoop | None = None
+
+
 async def _publish_ws(message: dict[str, Any]) -> None:
     """Publish via Redis Pub/Sub when available, otherwise broadcast locally."""
     published = await redis_store.publish_ws_event(message)
     if not published:
         await ws_manager.broadcast_local(message)
+
+
+def publish_ws_sync(message: dict[str, Any]) -> None:
+    """Best-effort bridge allowing sync /api/* handlers to fan out WS events."""
+    if _main_loop is not None and _main_loop.is_running():
+        asyncio.run_coroutine_threadsafe(_publish_ws(message), _main_loop)
 
 
 _UNSAFE_DEFAULT_KEYS = {"", "tx-bph-02-dev-key", "tx-bph-02-qa-dev-key", "change-me-in-production"}
@@ -165,6 +174,7 @@ def _build_cors_options(raw_origins: str) -> dict[str, Any]:
         "allow_credentials": not is_wildcard,
         "allow_methods": ["GET", "POST", "OPTIONS"],
         "allow_headers": ["Content-Type", "X-Device-Key", "X-QA-Key"],
+        "expose_headers": ["X-Audit-SHA256", "Content-Disposition"],
     }
 
 
@@ -174,6 +184,8 @@ async def lifespan(_app: FastAPI):
     from mqtt_worker import mqtt_listener_loop
     from watchdog import watchdog_loop
 
+    global _main_loop
+    _main_loop = asyncio.get_running_loop()
     validate_production_config(get_settings())
     init_db()
     ml_predictor.load_and_verify()

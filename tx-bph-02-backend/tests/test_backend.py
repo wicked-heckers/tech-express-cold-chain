@@ -1913,3 +1913,199 @@ def test_task027_pre_demo_verification_checklist(isolated_db: str) -> None:
         assert pdf.status_code == 200
         assert pdf.headers.get("X-Audit-SHA256")
         client.post("/api/system/replay-mode", json={"replayMode": False})
+
+
+def test_task028_simulator_scenarios_active_state_and_live_aci_series(isolated_db: str) -> None:
+    from main import app
+
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/shipments",
+            json={
+                "biologicId": "trastuzumab",
+                "corridorId": "NH-19",
+                "packagingTier": "vip_pcm_5c",
+                "departureWindow": "daytime",
+                "nablValid": True,
+            },
+        )
+        assert created.status_code == 200
+        ship_id = created.json()["summary"]["id"]
+
+        # Test frontend-exact StressScenarioId values ('ice_pack_freeze' and 'heatwave_shift')
+        hw = client.post(f"/api/shipments/{ship_id}/stress-test", json={"scenario": "heatwave_shift"})
+        assert hw.status_code == 200
+        hw_json = hw.json()
+        assert hw_json["activeScenario"] == "heatwave_shift"
+        assert hw_json["aci"]["heatwaveActive"] is True
+        # Preserves NH-19 corridor coordinates rather than resetting to NH-16 (20.4625, 85.8830)
+        assert abs(hw_json["summary"]["coordinates"][1] - 23.7957) < 0.05
+
+        frz = client.post(f"/api/shipments/{ship_id}/stress-test", json={"scenario": "ice_pack_freeze"})
+        assert frz.status_code == 200
+        frz_json = frz.json()
+        assert frz_json["activeScenario"] == "ice_pack_freeze"
+        assert frz_json["hardFreezeLockout"] is True
+        assert frz_json["uspMktC"] <= 8.0
+
+
+def test_task029_escalate_persists_qa_hold_and_replay_mode_camel_case(isolated_db: str) -> None:
+    from main import app
+
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/shipments",
+            json={
+                "biologicId": "adalimumab",
+                "corridorId": "NH-16",
+                "packagingTier": "vip_pcm_5c",
+                "departureWindow": "daytime",
+                "nablValid": True,
+            },
+        )
+        assert created.status_code == 200
+        ship_id = created.json()["summary"]["id"]
+
+        # Escalate to mandatory QA quarantine hold in DB
+        esc = client.post(
+            f"/api/shipments/{ship_id}/escalate",
+            json={"reason": "Operator manual QA escalation"},
+        )
+        assert esc.status_code == 200
+        esc_json = esc.json()
+        assert esc_json["dossier"]["shipmentId"] == ship_id
+        assert esc_json["dossier"]["lane"] == "MANDATORY_QUARANTINE_HOLD"
+
+        # Verify persisted across subsequent GET /api/qa/queue
+        queue = client.get("/api/qa/queue")
+        assert queue.status_code == 200
+        matched = [q for q in queue.json() if q["shipmentId"] == ship_id]
+        assert matched and matched[0]["lane"] == "MANDATORY_QUARANTINE_HOLD"
+
+        # Replay mode endpoint exposes camelCase replayMode
+        rm_on = client.post("/api/system/replay-mode", json={"replayMode": True})
+        assert rm_on.status_code == 200
+        assert rm_on.json()["replayMode"] is True
+        rm_off = client.post("/api/system/replay-mode", json={"replayMode": False})
+        assert rm_off.status_code == 200
+        assert rm_off.json()["replayMode"] is False
+
+
+def test_task030_map_layers_serves_db_gdp_hubs_blacklisted_agri_and_live_imd(isolated_db: str) -> None:
+    from main import app
+
+    with TestClient(app) as client:
+        res = client.get("/api/map/layers")
+        assert res.status_code == 200
+        body = res.json()
+        gdp = body["gdpColdRooms"]
+        agri = body["blacklistedPotatoStores"]
+        hazards = body["imdHazards"]
+
+        assert gdp["type"] == "FeatureCollection"
+        assert len(gdp["features"]) >= 10
+        assert all(f["properties"]["facilityType"] != "AGRI_POTATO_STORE" for f in gdp["features"])
+
+        assert agri["type"] == "FeatureCollection"
+        assert len(agri["features"]) >= 5
+        assert all(f["properties"]["popupTitle"] == "NON-GDP POTATO COLD STORE" for f in agri["features"])
+
+        assert hazards["type"] == "FeatureCollection"
+        assert len(hazards["features"]) >= 2
+
+
+def test_task031_sensors_manifest_nabl_cors_and_qp_license(isolated_db: str) -> None:
+    from main import _build_cors_options, app
+
+    cors_opts = _build_cors_options("http://localhost:5173")
+    assert "X-Audit-SHA256" in cors_opts.get("expose_headers", [])
+
+    with TestClient(app) as client:
+        sres = client.get("/api/sensors")
+        assert sres.status_code == 200
+        sensors = sres.json()
+        by_id = {s["sensorId"]: s for s in sensors}
+        assert by_id["SENS-CORE-01"]["nablValid"] is True
+        assert by_id["SENS-CORE-01"]["nablCertNumber"] == "NABL-TC-6602-KOL"
+        assert by_id["SENS-EXPIRED-01"]["nablValid"] is False
+
+        created = client.post(
+            "/api/shipments",
+            json={
+                "biologicId": "trastuzumab",
+                "corridorId": "NH-16",
+                "packagingTier": "vip_pcm_5c",
+                "departureWindow": "daytime",
+                "nablValid": True,
+                "sensorIds": ["SENS-CORE-01"],
+            },
+        )
+        assert created.status_code == 200
+        detail = created.json()
+        ship_id = detail["summary"]["id"]
+        assert detail["summary"]["nablCertId"] == "NABL-TC-6602-KOL"
+
+        # Escalate & sign off with explicit QP license ID
+        client.post(f"/api/shipments/{ship_id}/escalate", json={})
+        signed = client.post(
+            f"/api/qa/{ship_id}/sign-off",
+            json={
+                "qaOfficerName": "Dr. A. Sen",
+                "qpLicenseId": "CDSCO-QP-KOL-882",
+                "disposition": "REJECT_DESTROY",
+                "justification": "Verified probe calibration and quarantine hold",
+            },
+        )
+        assert signed.status_code == 200
+        dossier = signed.json()["dossier"]
+        assert dossier["nablCertId"] == "NABL-TC-6602-KOL"
+        assert dossier["qpLicenseId"] == "CDSCO-QP-KOL-882"
+
+
+def test_task032_live_unit_economics_and_portfolio_kpi(isolated_db: str) -> None:
+    from main import app
+
+    with TestClient(app) as client:
+        # Dispatch two shipments so DB telemetry & batch_status are populated
+        s1 = client.post(
+            "/api/shipments",
+            json={
+                "biologicId": "trastuzumab",
+                "corridorId": "NH-16",
+                "packagingTier": "vip_pcm_5c",
+                "departureWindow": "daytime",
+                "nablValid": True,
+            },
+        )
+        assert s1.status_code == 200
+        s2 = client.post(
+            "/api/shipments",
+            json={
+                "biologicId": "adalimumab",
+                "corridorId": "NH-19",
+                "packagingTier": "active_reefer_14ft",
+                "departureWindow": "overnight",
+                "nablValid": True,
+            },
+        )
+        assert s2.status_code == 200
+        # Trigger alert + hard freeze lockout on s1
+        client.post(f"/api/shipments/{s1.json()['summary']['id']}/stress-test", json={"scenario": "ice_pack_freeze"})
+
+        ships = client.get("/api/shipments")
+        assert ships.status_code == 200
+        kpis = ships.json()["kpis"]
+        # Live KPI #4 reflects INR protected / saved rather than static 'Rs 4.2 Cr / mo'
+        assert kpis["modeledLossPreventedLabel"] != "Rs 4.2 Cr / mo"
+        assert "₹" in kpis["modeledLossPreventedLabel"]
+        assert "savedPct" in kpis or "residualPct" in kpis
+
+        econ = client.get("/api/analytics/unit-economics")
+        assert econ.status_code == 200
+        ebody = econ.json()
+        assert len(ebody["tiers"]) == 4
+        assert len(ebody["alertFatigue"]) == 3
+        assert ebody["liveFleet"]["activeShipments"] >= 2
+        assert ebody["liveFleet"]["totalTelemetryRecords"] >= 2
+        assert "protectedValueInr" in ebody["liveFleet"]
+        assert "alertSuppressionPct" in ebody["liveFleet"]

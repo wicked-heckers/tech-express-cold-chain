@@ -12,11 +12,12 @@ import {
   ThermometerSun,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { evaluatePreDispatch, getReplaySnapshots } from '../api/client';
+import { evaluatePreDispatch, getReplaySnapshots, getSensors } from '../api/client';
 import type {
   BiologicId,
   CorridorId,
   DepartureWindow,
+  NablSensorRecord,
   PackagingTierId,
   PreDispatchEvaluation,
 } from '../api/types';
@@ -99,6 +100,26 @@ export function PreDispatchGatePage() {
   const [departureWindow, setDepartureWindow] =
     useState<DepartureWindow>('daytime');
   const [nablValid, setNablValid] = useState<boolean>(true);
+  const [sensors, setSensors] = useState<NablSensorRecord[]>([]);
+  const [selectedSensorId, setSelectedSensorId] =
+    useState<string>('SENS-CORE-01');
+
+  useEffect(() => {
+    if (mode !== 'LIVE' || import.meta.env.MODE === 'test') {
+      return;
+    }
+    let cancelled = false;
+    void getSensors()
+      .then((list) => {
+        if (!cancelled && list.length > 0) {
+          setSensors(list);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [mode]);
 
   const [evaluation, setEvaluation] = useState<PreDispatchEvaluation>(
     getInitialPreDispatchEvaluation,
@@ -152,6 +173,7 @@ export function PreDispatchGatePage() {
         packagingTier,
         departureWindow,
         nablValid,
+        sensorIds: selectedSensorId ? [selectedSensorId] : undefined,
       });
       showToast(
         `Dispatched ${created.summary.id} (${created.summary.biologicName}) onto ${created.summary.corridorId} monitor`,
@@ -479,6 +501,38 @@ export function PreDispatchGatePage() {
                 </span>
               </button>
             </div>
+            {sensors.length > 0 && (
+              <div className="pt-2">
+                <label
+                  htmlFor="nabl-probe-select"
+                  className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
+                >
+                  Paired NABL Telemetry Probe
+                </label>
+                <select
+                  id="nabl-probe-select"
+                  value={selectedSensorId}
+                  onChange={(event) => {
+                    const nextId = event.target.value;
+                    setSelectedSensorId(nextId);
+                    const matched = sensors.find((s) => s.sensorId === nextId);
+                    if (matched) {
+                      setNablValid(matched.nablValid);
+                    }
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                >
+                  {sensors.map((sensor) => (
+                    <option key={sensor.sensorId} value={sensor.sensorId}>
+                      {sensor.sensorId} ({sensor.nablCertNumber}) •{' '}
+                      {sensor.nablValid
+                        ? `Valid (${sensor.nablExpiry})`
+                        : `EXPIRED (${sensor.nablExpiry})`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
             </div>
           </div>

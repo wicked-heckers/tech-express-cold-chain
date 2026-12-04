@@ -1,5 +1,10 @@
 import { getBiologicProfile } from '../data/biologics';
-import { CORRIDOR_METADATA } from '../data/corridors';
+import {
+  BLACKLISTED_POTATO_STORES_GEOJSON,
+  CORRIDOR_METADATA,
+  GDP_COLD_ROOMS_GEOJSON,
+  IMD_HEAT_CYCLONE_GEOJSON,
+} from '../data/corridors';
 import replaySnapshotsRaw from '../data/replaySnapshots.json';
 import {
   buildSignedAuditEntry,
@@ -11,15 +16,19 @@ import type {
   AuditHashEntry,
   CorridorId,
   CreateShipmentRequest,
+  MapLayersResponse,
+  NablSensorRecord,
   PreDispatchEvaluation,
   PreDispatchRequest,
   QaDossier,
   QaSignOffRequest,
   ReplaySnapshotsData,
   ShipmentDetail,
+  ShipmentRescueNodesResponse,
   ShipmentStatus,
   ShipmentSummary,
   StressScenarioId,
+  UnitEconomicsResponse,
 } from './types';
 
 const REQUEST_TIMEOUT_MS = 4_000;
@@ -64,6 +73,7 @@ export interface ApiClientConfig {
 export interface AuditPdfDownload {
   url: string;
   filename: string;
+  auditSha256?: string | null;
   revoke: () => void;
 }
 
@@ -80,9 +90,24 @@ function cloneData<T>(value: T): T {
   return structuredClone(value);
 }
 
-function getApiBaseUrl(): string {
+export function getApiBaseUrl(): string {
   const configured = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080';
   return configured.replace(/\/+$/, '');
+}
+
+export function getWsLiveUrl(): string {
+  const base = getApiBaseUrl();
+  if (base.startsWith('https://')) {
+    return `${base.replace('https://', 'wss://')}/ws/live`;
+  }
+  if (base.startsWith('http://')) {
+    return `${base.replace('http://', 'ws://')}/ws/live`;
+  }
+  if (typeof window !== 'undefined') {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${window.location.host}/ws/live`;
+  }
+  return 'ws://localhost:8080/ws/live';
 }
 
 /**
@@ -511,6 +536,16 @@ export function getUnitEconomicsData(): ReplaySnapshotsData['unitEconomics'] {
 }
 
 /**
+ * Fetches live fleet unit-economics benchmarks & DB telemetry suppression (`GET /api/analytics/unit-economics`).
+ */
+export function getUnitEconomicsLive(): Promise<UnitEconomicsResponse> {
+  return executeWithFallback(
+    () => fetchJson<UnitEconomicsResponse>('/api/analytics/unit-economics'),
+    () => cloneData(replaySnapshots.unitEconomics),
+  );
+}
+
+/**
  * Fetches active cold-chain shipments and control-tower KPIs (`GET /api/shipments`).
  */
 export function getShipments(): Promise<{
@@ -629,10 +664,12 @@ export function downloadAuditPdf(id: string): Promise<AuditPdfDownload> {
         `${getApiBaseUrl()}/api/qa/${encodeURIComponent(id)}/report.pdf`,
       );
       const blob = await response.blob();
+      const auditSha256 = response.headers.get('X-Audit-SHA256');
       const url = URL.createObjectURL(blob);
       return {
         url,
         filename,
+        auditSha256,
         revoke: () => {
           setTimeout(() => URL.revokeObjectURL(url), 1000);
         },
@@ -641,6 +678,7 @@ export function downloadAuditPdf(id: string): Promise<AuditPdfDownload> {
     () => ({
       url: '/sample_alcoa_report.pdf',
       filename,
+      auditSha256: null,
       revoke: () => {},
     }),
   );
@@ -664,5 +702,140 @@ export function submitQaSignOff(
         },
       ),
     () => submitQaSignOffReplay(id, body, existingDossier),
+  );
+}
+
+/**
+ * Synchronizes backend REPLAY_MODE switch with the TopStatusBar LIVE/REPLAY toggle.
+ */
+export async function setBackendReplayMode(
+  replayMode: boolean,
+): Promise<boolean | null> {
+  try {
+    const res = await fetchWithTimeout(
+      `${getApiBaseUrl()}/api/system/replay-mode`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ replayMode }),
+      },
+    );
+    if (!res.ok) {
+      return null;
+    }
+    const data = (await res.json()) as {
+      replayMode?: boolean;
+      replay_mode?: boolean;
+    };
+    return Boolean(data.replayMode ?? data.replay_mode ?? replayMode);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Persists operator escalation to EU Annex 16 Mandatory Quarantine Hold (`POST /api/shipments/{id}/escalate`).
+ */
+export function escalateShipment(
+  id: string,
+  reason?: string,
+  fallbackDossier?: QaDossier,
+): Promise<{ dossier: QaDossier }> {
+  return executeWithFallback(
+    () =>
+      fetchJson<{ dossier: QaDossier }>(
+        `/api/shipments/${encodeURIComponent(id)}/escalate`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            reason:
+              reason ||
+              'Operator manual escalation to EU Annex 16 Mandatory Quarantine Hold',
+          }),
+        },
+      ),
+    () => {
+      if (fallbackDossier) {
+        return { dossier: cloneData(fallbackDossier) };
+      }
+      const existing = replaySnapshots.qaQueue.find(
+        (item) => item.shipmentId === id,
+      );
+      if (!existing) {
+        throw new Error(`QA dossier not found: ${id}`);
+      }
+      return {
+        dossier: {
+          ...cloneData(existing),
+          lane: 'MANDATORY_QUARANTINE_HOLD',
+          status: 'PENDING_QA',
+        },
+      };
+    },
+  );
+}
+
+/**
+ * Fetches live PostgreSQL GDP cold hubs, excluded agri stores, and weather hazard polygons (`GET /api/map/layers`).
+ */
+export function getMapLayers(): Promise<MapLayersResponse> {
+  return executeWithFallback(
+    () => fetchJson<MapLayersResponse>('/api/map/layers'),
+    () => ({
+      gdpColdRooms: cloneData(GDP_COLD_ROOMS_GEOJSON),
+      blacklistedPotatoStores: cloneData(BLACKLISTED_POTATO_STORES_GEOJSON),
+      imdHazards: cloneData(IMD_HEAT_CYCLONE_GEOJSON),
+    }),
+  );
+}
+
+/**
+ * Fetches verified GDP rescue nodes, excluded agri count, and Rural Rescue Desert state (`GET /api/shipments/{id}/rescue-nodes`).
+ */
+export function getShipmentRescueNodes(
+  id: string,
+): Promise<ShipmentRescueNodesResponse> {
+  return executeWithFallback(
+    () =>
+      fetchJson<ShipmentRescueNodesResponse>(
+        `/api/shipments/${encodeURIComponent(id)}/rescue-nodes`,
+      ),
+    () => ({
+      verified_gdp_nodes: [],
+      excluded_agri_count: BLACKLISTED_POTATO_STORES_GEOJSON.features.length,
+      rural_rescue_desert: false,
+      fallback_action: 'DIVERT_TO_GDP_HUB',
+    }),
+  );
+}
+
+/**
+ * Fetches registered NABL-calibrated IoT probes (`GET /api/sensors`).
+ */
+export function getSensors(): Promise<NablSensorRecord[]> {
+  return executeWithFallback(
+    () => fetchJson<NablSensorRecord[]>('/api/sensors'),
+    () => [
+      {
+        sensorId: 'SENS-CORE-01',
+        probeRole: 'GLYCOL_CORE',
+        batteryChemistry: 'LiSOCl2',
+        nablCertNumber: 'NABL-TC-6602-KOL',
+        nablExpiryUtc: '2027-06-30T23:59:59+00:00',
+        nablExpiry: '2027-06-30',
+        accuracyC: 0.25,
+        nablValid: true,
+      },
+      {
+        sensorId: 'SENS-EXPIRED-01',
+        probeRole: 'GLYCOL_CORE',
+        batteryChemistry: 'LiSOCl2',
+        nablCertNumber: 'NABL-EXP-2024-01',
+        nablExpiryUtc: '2025-01-01T00:00:00+00:00',
+        nablExpiry: '2025-01-01',
+        accuracyC: 0.3,
+        nablValid: false,
+      },
+    ],
   );
 }

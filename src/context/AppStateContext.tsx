@@ -11,12 +11,15 @@ import {
 import {
   configureApiClient,
   createShipment,
+  escalateShipment,
   getQaQueue,
   getReplaySnapshots,
   getShipmentDetail,
   getShipments,
+  getWsLiveUrl,
   resetFallbackGuard,
   runStressTest,
+  setBackendReplayMode,
   submitQaSignOff,
 } from '../api/client';
 import type {
@@ -236,6 +239,7 @@ export function AppStateProvider({
   const [toast, setToast] = useState<ToastNotification | null>(null);
 
   const modeRef = useRef<AppMode>(initialMode);
+  const activeShipmentIdRef = useRef<string>(DEFAULT_ACTIVE_SHIPMENT_ID);
   const toastIdRef = useRef<number>(0);
   const shipmentsRef = useRef<ShipmentSummary[]>([]);
   const kpisRef = useRef<ReplaySnapshotsData['kpis']>(DEFAULT_KPIS);
@@ -243,6 +247,7 @@ export function AppStateProvider({
   const shipmentDetailsRef = useRef<Record<string, ShipmentDetail>>({});
 
   modeRef.current = mode;
+  activeShipmentIdRef.current = activeShipmentId;
 
   const showToast = useCallback(
     (message: string, tone: ToastTone = 'amber') => {
@@ -260,14 +265,6 @@ export function AppStateProvider({
     setToast(null);
   }, []);
 
-  const setMode = useCallback((nextMode: AppMode) => {
-    modeRef.current = nextMode;
-    setModeState(nextMode);
-    if (nextMode === 'LIVE') {
-      resetFallbackGuard();
-    }
-  }, []);
-
   const refreshNetworkState = useCallback(async () => {
     setIsLoading(true);
     try {
@@ -281,10 +278,35 @@ export function AppStateProvider({
       setShipments(shipmentRes.shipments);
       setKpis(shipmentRes.kpis);
       setQaQueue(nextQaQueue);
+      if (
+        shipmentRes.shipments.length > 0 &&
+        !shipmentRes.shipments.some((s) => s.id === activeShipmentIdRef.current)
+      ) {
+        const nextActiveId = shipmentRes.shipments[0].id;
+        activeShipmentIdRef.current = nextActiveId;
+        setActiveShipmentId(nextActiveId);
+      }
     } finally {
       setIsLoading(false);
     }
   }, []);
+
+  const setMode = useCallback(
+    (nextMode: AppMode) => {
+      modeRef.current = nextMode;
+      setModeState(nextMode);
+      if (nextMode === 'LIVE') {
+        resetFallbackGuard();
+      }
+      if (import.meta.env.MODE !== 'test') {
+        void setBackendReplayMode(nextMode === 'REPLAY');
+        if (nextMode === 'LIVE') {
+          void refreshNetworkState();
+        }
+      }
+    },
+    [refreshNetworkState],
+  );
 
   const handleAutoFallback = useCallback(
     (reason: string) => {
@@ -302,6 +324,68 @@ export function AppStateProvider({
     });
     void refreshNetworkState();
   }, [handleAutoFallback, refreshNetworkState]);
+
+  useEffect(() => {
+    if (
+      mode !== 'LIVE' ||
+      import.meta.env.MODE === 'test' ||
+      typeof WebSocket === 'undefined'
+    ) {
+      return undefined;
+    }
+
+    let ws: WebSocket | null = null;
+    let refreshTimer: number | null = null;
+    let closedByCleanup = false;
+
+    const scheduleRefresh = () => {
+      if (refreshTimer !== null) {
+        return;
+      }
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null;
+        if (modeRef.current !== 'LIVE') {
+          return;
+        }
+        void refreshNetworkState();
+        const activeId = activeShipmentIdRef.current;
+        if (activeId) {
+          void getShipmentDetail(activeId)
+            .then((detail) => {
+              const nextDetails = {
+                ...shipmentDetailsRef.current,
+                [activeId]: detail,
+              };
+              shipmentDetailsRef.current = nextDetails;
+              setShipmentDetailsById(nextDetails);
+            })
+            .catch(() => {});
+        }
+      }, 350);
+    };
+
+    try {
+      ws = new WebSocket(getWsLiveUrl());
+      ws.onmessage = () => {
+        scheduleRefresh();
+      };
+      ws.onerror = () => {
+        if (!closedByCleanup) {
+          ws?.close();
+        }
+      };
+    } catch {
+      // Ignore WS connection errors; REST fallback handles offline resilience
+    }
+
+    return () => {
+      closedByCleanup = true;
+      if (refreshTimer !== null) {
+        window.clearTimeout(refreshTimer);
+      }
+      ws?.close();
+    };
+  }, [mode, refreshNetworkState]);
 
   const updateShipmentDetail = useCallback((detail: ShipmentDetail) => {
     const id = detail.summary.id;
@@ -408,6 +492,23 @@ export function AppStateProvider({
     qaQueueRef.current = nextQueue;
     setQaQueue(nextQueue);
     setActiveShipmentId(shipmentId);
+
+    if (modeRef.current === 'LIVE') {
+      void escalateShipment(shipmentId, undefined, nextDossier)
+        .then(({ dossier }) => {
+          const exists = qaQueueRef.current.some(
+            (item) => item.shipmentId === shipmentId,
+          );
+          const syncedQueue = exists
+            ? qaQueueRef.current.map((item) =>
+                item.shipmentId === shipmentId ? dossier : item,
+              )
+            : [dossier, ...qaQueueRef.current];
+          qaQueueRef.current = syncedQueue;
+          setQaQueue(syncedQueue);
+        })
+        .catch(() => {});
+    }
 
     if (nextDossier.hashChain.length === 0) {
       const eventType = nextDossier.freezeLocked
