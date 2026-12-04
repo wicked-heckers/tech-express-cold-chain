@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -25,7 +25,6 @@ interface BoxItem {
 
 interface BatchResult {
   batch_number: string;
-  lot_number?: string;
   drug_name: string;
   truck_id: string;
   route: string;
@@ -35,27 +34,22 @@ interface BatchResult {
   sla_remaining_min: number;
   responded_by: string | null;
   scanned_code?: string;
-  source?: string;
   matched_box?: BoxItem;
   boxes: BoxItem[];
 }
 
+// Editorial Cold-Chain Palette
 const PALETTE = {
-  cream: '#f3efe6',
-  card: '#ffffff',
-  cardBack: '#faf8f3',
-  ink: '#18181b',
-  muted: '#6b7280',
-  border: '#18181b',
-  softBorder: '#e5e0d5',
-  teal: '#76b5b0',
-  safe: '#15803d',
-  safeBg: '#dcfce7',
-  warn: '#b45309',
-  warnBg: '#fef3c7',
-  spoiled: '#b91c1c',
-  spoiledBg: '#fee2e2',
+  bg: '#FFFFFF',
+  ink: '#18181B',
+  muted: '#6B7280',
+  hairline: '#E5E7EB',
+  mantis: '#84BE52', // GOOD / Safe
+  elm: '#1E7B74', // Primary / Pending / Action
+  rose: '#EF4281', // SPOILED / Alert / Lockout
 };
+
+const MONO = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
 
 function getDefaultApiUrl(): string {
   if (Platform.OS === 'web') return 'http://localhost:8080';
@@ -71,64 +65,36 @@ function getDefaultApiUrl(): string {
 
 const DEFAULT_API_URL = getDefaultApiUrl();
 
-const QUICK_OPTIONS = [
-  { label: 'BATCH-2026-GD01  ·  Good', code: 'BATCH-2026-GD01' },
-  { label: 'BATCH-2026-SP01  ·  Frozen Spoiled', code: 'BATCH-2026-SP01' },
-  { label: 'BATCH-2026-TO01  ·  Timeout Spoiled', code: 'BATCH-2026-TO01' },
-  { label: 'BATCH-2026-PD01  ·  Pending SLA', code: 'BATCH-2026-PD01' },
-  { label: 'BOX-TO01-B  ·  Good Box in Timeout', code: 'BOX-TO01-B' },
+const QUICK_TAGS = [
+  { code: 'BATCH-2026-GD01', tag: 'GOOD' },
+  { code: 'BATCH-2026-SP01', tag: 'FROZEN' },
+  { code: 'BATCH-2026-TO01', tag: 'TIMEOUT' },
+  { code: 'BATCH-2026-PD01', tag: 'PENDING' },
+  { code: 'BOX-TO01-B', tag: 'BOX IN TIMEOUT' },
+  { code: 'TRK-OD-309', tag: 'TRUCK TAG' },
 ];
 
 export default function App() {
   const [apiUrl, setApiUrl] = useState(DEFAULT_API_URL);
-  const [codeInput, setCodeInput] = useState('');
+  const [codeInput, setCodeInput] = useState('BATCH-2026-TO01');
   const [scanResult, setScanResult] = useState<BatchResult | null>(null);
   const [allBatches, setAllBatches] = useState<BatchResult[]>([]);
-  const [showSettings, setShowSettings] = useState(false);
+  const [showServer, setShowServer] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
-  const scanLockRef = useRef(false);
-  const requestSeqRef = useRef(0);
-
-  const normalizedBaseUrl = apiUrl.trim().replace(/\/+$/, '');
-
-  const fetchScannerJson = useCallback(
-    async (path: string, init?: RequestInit) => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 10000);
-      try {
-        const res = await fetch(`${normalizedBaseUrl}${path}`, {
-          ...init,
-          signal: controller.signal,
-        });
-        const text = await res.text();
-        let data: any = null;
-        if (text) {
-          try {
-            data = JSON.parse(text);
-          } catch {
-            data = null;
-          }
-        }
-        return { ok: res.ok, status: res.status, data };
-      } finally {
-        clearTimeout(timer);
-      }
-    },
-    [normalizedBaseUrl]
-  );
 
   const fetchAllBatches = useCallback(async () => {
     try {
-      const res = await fetchScannerJson('/api/v1/scanner/batches');
-      if (!res.ok || !res.data) return;
-      setAllBatches(res.data.batches || []);
+      const res = await fetch(`${apiUrl.replace(/\/$/, '')}/api/v1/scanner/batches`);
+      if (!res.ok) return;
+      const data = await res.json();
+      setAllBatches(data.batches || []);
     } catch {
-      // Ignore silent background refresh error
+      // Ignore silent background refresh failure
     }
-  }, [fetchScannerJson]);
+  }, [apiUrl]);
 
   useEffect(() => {
     fetchAllBatches();
@@ -137,110 +103,91 @@ export default function App() {
   const handleScanCode = async (targetCode: string) => {
     const trimmed = targetCode.trim();
     if (!trimmed) return;
-    const seq = ++requestSeqRef.current;
     setCodeInput(trimmed);
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetchScannerJson(`/api/v1/scanner/scan/${encodeURIComponent(trimmed)}`);
-      if (seq !== requestSeqRef.current) return;
-      if (!res.ok || !res.data) {
-        setErrorMsg(res.data?.detail || `Code not found (${res.status})`);
+      const res = await fetch(
+        `${apiUrl.replace(/\/$/, '')}/api/v1/scanner/scan/${encodeURIComponent(trimmed)}`
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.detail || `Batch "${trimmed}" does not exist.`);
+        setScanResult(null);
       } else {
-        setScanResult(res.data);
+        setScanResult(data);
       }
       await fetchAllBatches();
     } catch {
-      if (seq !== requestSeqRef.current) return;
-      setErrorMsg(`Cannot reach ${normalizedBaseUrl}. Tap "Server" below to set your PC's Wi-Fi IP.`);
+      setErrorMsg(`Server unreachable at ${apiUrl}. Tap SERVER CONFIG to update LAN IP.`);
     } finally {
-      if (seq === requestSeqRef.current) {
-        setLoading(false);
-      }
+      setLoading(false);
     }
   };
 
   const handleRespond = async (batchNumber: string) => {
-    const seq = ++requestSeqRef.current;
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetchScannerJson(
-        `/api/v1/scanner/respond/${encodeURIComponent(batchNumber)}`,
+      const res = await fetch(
+        `${apiUrl.replace(/\/$/, '')}/api/v1/scanner/respond/${encodeURIComponent(batchNumber)}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             responder_name: 'Field QA Officer',
-            action_taken: 'Cooling restored & boxes verified',
+            action_taken: 'Cooling restored & boxes inspected',
             outcome: 'GOOD',
           }),
         }
       );
-      if (seq !== requestSeqRef.current) return;
-      if (!res.ok || !res.data) {
-        setErrorMsg(res.data?.detail || `Could not save response (${res.status})`);
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.detail || 'Unable to save response.');
       } else {
-        setScanResult(res.data);
+        setScanResult(data);
       }
       await fetchAllBatches();
     } catch {
-      if (seq !== requestSeqRef.current) return;
       setErrorMsg('Network error while saving response.');
     } finally {
-      if (seq === requestSeqRef.current) {
-        setLoading(false);
-      }
+      setLoading(false);
     }
   };
 
   const handleSimulateTimeout = async (batchNumber: string) => {
-    const seq = ++requestSeqRef.current;
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetchScannerJson(
-        `/api/v1/scanner/simulate-timeout/${encodeURIComponent(batchNumber)}?elapsed_min=20`,
+      const res = await fetch(
+        `${apiUrl.replace(/\/$/, '')}/api/v1/scanner/simulate-timeout/${encodeURIComponent(batchNumber)}?elapsed_min=20`,
         { method: 'POST' }
       );
-      if (seq !== requestSeqRef.current) return;
-      if (!res.ok || !res.data) {
-        setErrorMsg(res.data?.detail || `Timeout simulation failed (${res.status})`);
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.detail || 'Timeout simulation failed.');
       } else {
-        setScanResult(res.data);
+        setScanResult(data);
       }
       await fetchAllBatches();
     } catch {
-      if (seq !== requestSeqRef.current) return;
       setErrorMsg('Network error while simulating timeout.');
     } finally {
-      if (seq === requestSeqRef.current) {
-        setLoading(false);
-      }
+      setLoading(false);
     }
   };
 
   const handleReset = async () => {
-    const seq = ++requestSeqRef.current;
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetchScannerJson('/api/v1/scanner/reset', { method: 'POST' });
-      if (seq !== requestSeqRef.current) return;
-      if (!res.ok) {
-        setErrorMsg(res.data?.detail || `Reset failed (${res.status})`);
-      } else {
-        setScanResult(null);
-        setCodeInput('');
-      }
+      await fetch(`${apiUrl.replace(/\/$/, '')}/api/v1/scanner/reset`, { method: 'POST' });
+      setScanResult(null);
       await fetchAllBatches();
     } catch {
-      if (seq !== requestSeqRef.current) return;
       setErrorMsg('Network error while resetting batches.');
     } finally {
-      if (seq === requestSeqRef.current) {
-        setLoading(false);
-      }
+      setLoading(false);
     }
   };
 
@@ -252,77 +199,68 @@ export default function App() {
         return;
       }
     }
-    scanLockRef.current = false;
     setScannerOpen(true);
   };
 
-  const goodRatio =
-    allBatches.length > 0
-      ? allBatches.filter((b) => b.verdict === 'GOOD').length / allBatches.length
-      : 0.25;
-
-  const progressFillPct = scanResult
-    ? scanResult.verdict === 'GOOD'
-      ? 100
-      : scanResult.verdict === 'PENDING_RESPONSE'
-      ? 55
-      : 18
-    : Math.max(15, Math.round(goodRatio * 100));
-
-  const badgeStyle = (verdict: BatchResult['verdict']) => {
-    if (verdict === 'GOOD') return { bg: PALETTE.safeBg, text: PALETTE.safe, label: 'GOOD · SAFE' };
-    if (verdict === 'SPOILED') return { bg: PALETTE.spoiledBg, text: PALETTE.spoiled, label: 'SPOILED' };
-    return { bg: PALETTE.warnBg, text: PALETTE.warn, label: 'PENDING SLA' };
+  const verdictColor = (verdict: BatchResult['verdict']) => {
+    if (verdict === 'GOOD') return PALETTE.mantis;
+    if (verdict === 'SPOILED') return PALETTE.rose;
+    return PALETTE.elm;
   };
 
   return (
     <SafeAreaView style={styles.safe}>
       <StatusBar style="dark" />
 
-      {/* Minimal Top Bar: Close/Reset + Pill Progress */}
-      <View style={styles.topBar}>
-        <TouchableOpacity
-          style={styles.closeBtn}
-          onPress={() => {
-            if (scanResult) {
-              setScanResult(null);
-              setErrorMsg(null);
-            } else {
-              handleReset();
-            }
-          }}
-        >
-          <Text style={styles.closeIcon}>{scanResult ? '✕' : '↺'}</Text>
-        </TouchableOpacity>
-
-        <View style={styles.progressTrack}>
-          <View
-            style={[
-              styles.progressFill,
-              {
-                width: `${progressFillPct}%`,
-                backgroundColor:
-                  scanResult?.verdict === 'SPOILED'
-                    ? '#ef4444'
-                    : scanResult?.verdict === 'PENDING_RESPONSE'
-                    ? '#f59e0b'
-                    : PALETTE.teal,
-              },
-            ]}
-          />
+      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+        {/* Top Brand Line */}
+        <View style={styles.headerRow}>
+          <View>
+            <Text style={styles.brandMark}>TX-BPH-02</Text>
+            <Text style={styles.brandSub}>COLD-CHAIN BATCH VERIFICATION</Text>
+          </View>
+          <View style={styles.elmAccentBar} />
         </View>
 
-        <TouchableOpacity onPress={() => setShowSettings((s) => !s)}>
-          <Text style={styles.serverLink}>Server</Text>
-        </TouchableOpacity>
-      </View>
+        {/* Underline Input + Inline Action (Editorial Style) */}
+        <View style={styles.underlineRow}>
+          <TextInput
+            style={styles.underlineInput}
+            value={codeInput}
+            onChangeText={setCodeInput}
+            autoCapitalize="characters"
+            placeholder="ENTER BATCH / BOX / TRUCK"
+            placeholderTextColor={PALETTE.muted}
+            onSubmitEditing={() => handleScanCode(codeInput)}
+          />
+          <TouchableOpacity onPress={() => handleScanCode(codeInput)}>
+            <Text style={styles.inlineAction}>VERIFY CODE</Text>
+          </TouchableOpacity>
+        </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
-        {showSettings && (
-          <View style={styles.settingsBox}>
-            <Text style={styles.settingsLabel}>Backend URL</Text>
+        {errorMsg && <Text style={styles.inlineFeedback}>{errorMsg}</Text>}
+
+        {/* Two Underlined Text Controls */}
+        <View style={styles.controlsRow}>
+          <TouchableOpacity style={styles.underlinedLinkWrap} onPress={handleReset}>
+            <Text style={styles.underlinedLinkText}>RESET DEMO</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.underlinedLinkWrap}
+            onPress={() => setShowServer((s) => !s)}
+          >
+            <Text style={styles.underlinedLinkText}>
+              {showServer ? 'HIDE SERVER' : 'SERVER CONFIG'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {showServer && (
+          <View style={styles.serverBox}>
+            <Text style={styles.serverLabel}>BACKEND URL</Text>
             <TextInput
-              style={styles.settingsInput}
+              style={styles.serverInput}
               value={apiUrl}
               onChangeText={setApiUrl}
               autoCapitalize="none"
@@ -333,156 +271,147 @@ export default function App() {
           </View>
         )}
 
-        {/* Stacked Physical Deck Card */}
-        <View style={styles.deckWrapper}>
-          <View style={[styles.deckUnderCard, styles.deckUnderTwo]} />
-          <View style={[styles.deckUnderCard, styles.deckUnderOne]} />
+        {loading && <ActivityIndicator size="small" color={PALETTE.elm} style={{ marginVertical: 10 }} />}
 
-          <View style={styles.mainCard}>
-            {!scanResult ? (
-              <>
-                <Text style={styles.cardPrompt}>
-                  Scan a medicine box, truck, or batch number.
-                </Text>
-                <TextInput
-                  style={styles.cardInput}
-                  value={codeInput}
-                  onChangeText={setCodeInput}
-                  autoCapitalize="characters"
-                  placeholder="e.g. BATCH-2026-TO01"
-                  placeholderTextColor="#9ca3af"
-                  onSubmitEditing={() => handleScanCode(codeInput)}
-                />
-              </>
-            ) : (
-              <>
-                <View style={styles.verdictTop}>
-                  <View
+        {/* Main Crisp Rectangular Ledger Box */}
+        <View style={styles.ledgerBox}>
+          {scanResult ? (
+            <>
+              <View style={styles.ledgerHeader}>
+                <Text style={styles.ledgerTitle}>Batch verdict</Text>
+                <View
+                  style={[
+                    styles.statusTag,
+                    { backgroundColor: verdictColor(scanResult.verdict) },
+                  ]}
+                >
+                  <Text style={styles.statusTagText}>{scanResult.verdict}</Text>
+                </View>
+              </View>
+
+              <View style={styles.ledgerRow}>
+                <Text style={styles.ledgerKey}>BATCH NUMBER</Text>
+                <Text style={styles.ledgerVal}>{scanResult.batch_number}</Text>
+              </View>
+
+              <View style={styles.ledgerRow}>
+                <Text style={styles.ledgerKey}>MEDICINE</Text>
+                <Text style={styles.ledgerVal}>{scanResult.drug_name}</Text>
+              </View>
+
+              <View style={styles.ledgerRow}>
+                <Text style={styles.ledgerKey}>TRUCK / ROUTE</Text>
+                <Text style={styles.ledgerVal}>{scanResult.truck_id}</Text>
+              </View>
+
+              {scanResult.sla_remaining_min > 0 && (
+                <View style={styles.ledgerRow}>
+                  <Text style={styles.ledgerKey}>RESPONSE SLA LEFT</Text>
+                  <Text style={[styles.ledgerVal, { color: PALETTE.elm }]}>
+                    {scanResult.sla_remaining_min} min
+                  </Text>
+                </View>
+              )}
+
+              <Text style={styles.reasonCopy}>{scanResult.spoilage_reason}</Text>
+
+              {/* Per-box ledger rows */}
+              <Text style={styles.subSectionTitle}>BOX INSPECTION LEDGER</Text>
+              {scanResult.boxes.map((b) => (
+                <View key={b.box_id} style={styles.boxLedgerRow}>
+                  <Text style={styles.boxCode}>{b.box_id}</Text>
+                  <Text style={styles.boxTemp}>{b.core_temp_c}°C</Text>
+                  <Text
                     style={[
-                      styles.verdictPill,
-                      { backgroundColor: badgeStyle(scanResult.verdict).bg },
+                      styles.boxState,
+                      {
+                        color:
+                          b.box_status === 'GOOD'
+                            ? PALETTE.mantis
+                            : b.box_status === 'SPOILED'
+                            ? PALETTE.rose
+                            : PALETTE.elm,
+                      },
                     ]}
                   >
-                    <Text
-                      style={[
-                        styles.verdictPillText,
-                        { color: badgeStyle(scanResult.verdict).text },
-                      ]}
-                    >
-                      {badgeStyle(scanResult.verdict).label}
-                    </Text>
-                  </View>
-                  <Text style={styles.truckTag}>
-                    {scanResult.truck_id}
-                    {scanResult.source === 'live_database' ? ' · LIVE DB' : ''}
+                    {b.individual_status === 'GOOD' && b.box_status === 'SPOILED'
+                      ? 'GOOD → SPOILED'
+                      : b.box_status}
                   </Text>
                 </View>
+              ))}
 
-                <Text style={styles.resultHeading}>{scanResult.batch_number}</Text>
-                <Text style={styles.resultDrug}>{scanResult.drug_name}</Text>
-                <Text style={styles.resultReason}>{scanResult.spoilage_reason}</Text>
-
-                <View style={styles.boxList}>
-                  {scanResult.boxes.map((b) => (
-                    <View key={b.box_id} style={styles.boxRow}>
-                      <Text style={styles.boxId}>{b.box_id}</Text>
-                      <Text style={styles.boxTemp}>{b.core_temp_c}°C</Text>
-                      <Text
-                        style={[
-                          styles.boxStatus,
-                          {
-                            color:
-                              b.box_status === 'GOOD'
-                                ? PALETTE.safe
-                                : b.box_status === 'SPOILED'
-                                ? PALETTE.spoiled
-                                : PALETTE.warn,
-                          },
-                        ]}
-                      >
-                        {b.individual_status === 'GOOD' && b.box_status === 'SPOILED'
-                          ? 'GOOD → SPOILED'
-                          : b.box_status}
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-              </>
-            )}
-          </View>
-        </View>
-
-        {loading && <ActivityIndicator size="small" color={PALETTE.ink} style={{ marginVertical: 8 }} />}
-
-        {errorMsg && (
-          <View style={styles.errorBanner}>
-            <Text style={styles.errorText}>{errorMsg}</Text>
-          </View>
-        )}
-
-        {/* Tactile Pill Action Buttons */}
-        {!scanResult ? (
-          <View style={styles.actionsStack}>
-            <TouchableOpacity
-              style={[styles.tactileBtn, styles.tactileBtnDark]}
-              onPress={() => handleScanCode(codeInput || 'BATCH-2026-TO01')}
-            >
-              <Text style={[styles.tactileBtnText, { color: '#ffffff' }]}>Check Batch</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.tactileBtn} onPress={openCameraScanner}>
-              <Text style={styles.tactileBtnText}>Scan QR / Barcode with Camera</Text>
-            </TouchableOpacity>
-
-            <Text style={styles.dividerLabel}>or pick a batch</Text>
-
-            {QUICK_OPTIONS.map((opt) => (
-              <TouchableOpacity
-                key={opt.code}
-                style={styles.tactileBtn}
-                onPress={() => handleScanCode(opt.code)}
-              >
-                <Text style={styles.tactileBtnText}>{opt.label}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        ) : (
-          <View style={styles.actionsStack}>
-            {scanResult.verdict === 'PENDING_RESPONSE' && (
-              <>
-                <TouchableOpacity
-                  style={styles.tactileBtn}
-                  onPress={() => handleRespond(scanResult.batch_number)}
-                >
-                  <Text style={[styles.tactileBtnText, { color: PALETTE.safe }]}>
-                    Respond & Save Batch ({scanResult.sla_remaining_min}m left)
-                  </Text>
-                </TouchableOpacity>
-
-                {scanResult.source !== 'live_database' && (
+              {scanResult.verdict === 'PENDING_RESPONSE' && (
+                <View style={styles.slaActions}>
                   <TouchableOpacity
-                    style={styles.tactileBtn}
+                    style={[styles.ctaBtn, { backgroundColor: PALETTE.mantis }]}
+                    onPress={() => handleRespond(scanResult.batch_number)}
+                  >
+                    <Text style={styles.ctaBtnText}>RESPOND & SAVE BATCH</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[styles.ctaBtn, { backgroundColor: PALETTE.rose, marginTop: 8 }]}
                     onPress={() => handleSimulateTimeout(scanResult.batch_number)}
                   >
-                    <Text style={[styles.tactileBtnText, { color: PALETTE.spoiled }]}>
-                      Simulate No-Response Timeout (20m)
-                    </Text>
+                    <Text style={styles.ctaBtnText}>SIMULATE NO-RESPONSE TIMEOUT</Text>
                   </TouchableOpacity>
-                )}
-              </>
-            )}
+                </View>
+              )}
 
+              <TouchableOpacity
+                style={[styles.ctaBtn, { backgroundColor: PALETTE.elm, marginTop: 14 }]}
+                onPress={openCameraScanner}
+              >
+                <Text style={styles.ctaBtnText}>SCAN NEXT QR / BARCODE</Text>
+              </TouchableOpacity>
+            </>
+          ) : (
+            <>
+              <Text style={styles.ledgerTitle}>Fleet summary</Text>
+              <View style={styles.ledgerRow}>
+                <Text style={styles.ledgerKey}>GOOD BATCHES</Text>
+                <Text style={[styles.ledgerVal, { color: PALETTE.mantis }]}>
+                  {allBatches.filter((b) => b.verdict === 'GOOD').length}
+                </Text>
+              </View>
+              <View style={styles.ledgerRow}>
+                <Text style={styles.ledgerKey}>SPOILED / LOCKED</Text>
+                <Text style={[styles.ledgerVal, { color: PALETTE.rose }]}>
+                  {allBatches.filter((b) => b.is_spoiled).length}
+                </Text>
+              </View>
+              <View style={styles.ledgerRow}>
+                <Text style={styles.ledgerKey}>PENDING SLA RESPONSE</Text>
+                <Text style={[styles.ledgerVal, { color: PALETTE.elm }]}>
+                  {allBatches.filter((b) => b.verdict === 'PENDING_RESPONSE').length}
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                style={[styles.ctaBtn, { backgroundColor: PALETTE.elm, marginTop: 18 }]}
+                onPress={openCameraScanner}
+              >
+                <Text style={styles.ctaBtnText}>OPEN CAMERA QR / BARCODE</Text>
+              </TouchableOpacity>
+            </>
+          )}
+        </View>
+
+        {/* Quick-Scan Editorial List */}
+        <Text style={styles.subSectionTitle}>QUICK BATCH LOOKUP</Text>
+        <View style={styles.quickGrid}>
+          {QUICK_TAGS.map((item) => (
             <TouchableOpacity
-              style={styles.tactileBtn}
-              onPress={() => {
-                setScanResult(null);
-                setErrorMsg(null);
-              }}
+              key={item.code}
+              style={styles.quickItem}
+              onPress={() => handleScanCode(item.code)}
             >
-              <Text style={styles.tactileBtnText}>Scan Another Batch</Text>
+              <Text style={styles.quickCode}>{item.code}</Text>
+              <Text style={styles.quickTag}>{item.tag}</Text>
             </TouchableOpacity>
-          </View>
-        )}
+          ))}
+        </View>
       </ScrollView>
 
       {/* Camera QR / Barcode Modal */}
@@ -493,20 +422,18 @@ export default function App() {
             barcodeScannerSettings={{
               barcodeTypes: ['qr', 'code128', 'ean13', 'code39'],
             }}
-            onBarcodeScanned={({ data }: { data: string }) => {
-              if (scanLockRef.current || !data) return;
-              scanLockRef.current = true;
+            onBarcodeScanned={({ data }) => {
               setScannerOpen(false);
               handleScanCode(data);
             }}
           />
           <View style={styles.cameraOverlay}>
-            <Text style={styles.cameraPrompt}>Point at Batch / Box / Truck Barcode</Text>
+            <Text style={styles.cameraPrompt}>ALIGN BATCH / BOX / TRUCK BARCODE</Text>
             <TouchableOpacity
-              style={[styles.tactileBtn, { paddingHorizontal: 28 }]}
+              style={[styles.ctaBtn, { backgroundColor: PALETTE.rose, paddingHorizontal: 28 }]}
               onPress={() => setScannerOpen(false)}
             >
-              <Text style={styles.tactileBtnText}>Cancel</Text>
+              <Text style={styles.ctaBtnText}>CANCEL</Text>
             </TouchableOpacity>
           </View>
         </SafeAreaView>
@@ -518,239 +445,235 @@ export default function App() {
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: PALETTE.cream,
-    paddingTop: Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 32) + 6 : 0,
+    backgroundColor: PALETTE.bg,
+    paddingTop: Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 32) + 8 : 8,
   },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    gap: 14,
-  },
-  closeBtn: {
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  closeIcon: {
-    fontSize: 22,
-    color: PALETTE.muted,
-    fontWeight: '400',
-  },
-  progressTrack: {
-    flex: 1,
-    height: 11,
-    borderRadius: 999,
-    borderWidth: 1.5,
-    borderColor: PALETTE.border,
-    backgroundColor: '#ffffff',
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: '100%',
-    borderRadius: 999,
-  },
-  serverLink: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: PALETTE.muted,
-  },
-  scrollContent: {
+  container: {
     paddingHorizontal: 20,
     paddingTop: 10,
-    paddingBottom: 38,
+    paddingBottom: 42,
   },
-  settingsBox: {
-    backgroundColor: '#ffffff',
-    borderRadius: 14,
-    borderWidth: 1.5,
-    borderColor: PALETTE.softBorder,
-    padding: 12,
-    marginBottom: 14,
+  headerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 24,
   },
-  settingsLabel: {
-    fontSize: 12,
+  brandMark: {
+    fontSize: 20,
+    fontWeight: '700',
+    letterSpacing: 1.2,
+    color: PALETTE.ink,
+  },
+  brandSub: {
+    fontSize: 10,
     fontWeight: '600',
+    letterSpacing: 1.4,
+    color: PALETTE.muted,
+    marginTop: 2,
+  },
+  elmAccentBar: {
+    width: 28,
+    height: 4,
+    backgroundColor: PALETTE.elm,
+  },
+  underlineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderBottomWidth: 1.5,
+    borderBottomColor: PALETTE.ink,
+    paddingBottom: 8,
+  },
+  underlineInput: {
+    flex: 1,
+    fontSize: 15,
+    fontFamily: MONO,
+    color: PALETTE.ink,
+    paddingVertical: 2,
+  },
+  inlineAction: {
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 1.0,
+    color: PALETTE.elm,
+    paddingLeft: 12,
+  },
+  inlineFeedback: {
+    marginTop: 10,
+    fontSize: 13,
+    color: PALETTE.rose,
+    fontWeight: '500',
+  },
+  controlsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 22,
+    marginBottom: 20,
+  },
+  underlinedLinkWrap: {
+    borderBottomWidth: 1.5,
+    borderBottomColor: PALETTE.ink,
+    paddingBottom: 4,
+  },
+  underlinedLinkText: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 1.0,
+    color: PALETTE.ink,
+  },
+  serverBox: {
+    borderWidth: 1,
+    borderColor: PALETTE.hairline,
+    padding: 12,
+    marginBottom: 18,
+  },
+  serverLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 1.0,
     color: PALETTE.muted,
     marginBottom: 4,
   },
-  settingsInput: {
-    fontSize: 14,
+  serverInput: {
+    fontSize: 13,
+    fontFamily: MONO,
     color: PALETTE.ink,
     borderBottomWidth: 1,
-    borderBottomColor: PALETTE.softBorder,
+    borderBottomColor: PALETTE.ink,
     paddingVertical: 4,
   },
-  deckWrapper: {
-    position: 'relative',
-    marginTop: 6,
-    marginBottom: 24,
-  },
-  deckUnderCard: {
-    position: 'absolute',
-    left: 6,
-    right: 6,
-    top: 6,
-    bottom: -6,
-    backgroundColor: PALETTE.cardBack,
-    borderRadius: 22,
+  ledgerBox: {
     borderWidth: 1,
-    borderColor: '#ebe6dc',
+    borderColor: PALETTE.ink,
+    backgroundColor: PALETTE.bg,
+    padding: 20,
+    marginBottom: 22,
   },
-  deckUnderOne: {
-    transform: [{ rotate: '-1.4deg' }],
-  },
-  deckUnderTwo: {
-    transform: [{ rotate: '1.3deg' }],
-    top: 8,
-    bottom: -8,
-  },
-  mainCard: {
-    backgroundColor: PALETTE.card,
-    borderRadius: 22,
-    paddingVertical: 28,
-    paddingHorizontal: 22,
-    minHeight: 200,
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOpacity: 0.05,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 2,
-  },
-  cardPrompt: {
-    fontSize: 19,
-    fontWeight: '500',
-    color: PALETTE.ink,
-    textAlign: 'center',
-    lineHeight: 26,
-    marginBottom: 18,
-  },
-  cardInput: {
-    backgroundColor: '#faf8f3',
-    borderWidth: 1.5,
-    borderColor: '#d6d1c4',
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    fontSize: 15,
-    fontWeight: '600',
-    color: PALETTE.ink,
-    textAlign: 'center',
-  },
-  verdictTop: {
+  ledgerHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 10,
+    marginBottom: 14,
   },
-  verdictPill: {
-    paddingHorizontal: 12,
+  ledgerTitle: {
+    fontSize: 21,
+    fontWeight: '600',
+    color: PALETTE.ink,
+  },
+  statusTag: {
+    paddingHorizontal: 10,
     paddingVertical: 4,
-    borderRadius: 999,
   },
-  verdictPillText: {
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  truckTag: {
-    fontSize: 12,
+  statusTagText: {
+    color: '#FFFFFF',
+    fontSize: 11,
     fontWeight: '700',
-    color: PALETTE.muted,
+    letterSpacing: 0.9,
   },
-  resultHeading: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: PALETTE.ink,
-  },
-  resultDrug: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: PALETTE.muted,
-    marginTop: 2,
-    marginBottom: 8,
-  },
-  resultReason: {
-    fontSize: 14,
-    color: '#27272a',
-    lineHeight: 20,
-    marginBottom: 12,
-  },
-  boxList: {
-    borderTopWidth: 1,
-    borderTopColor: '#f1ede4',
-    paddingTop: 8,
-    gap: 6,
-  },
-  boxRow: {
+  ledgerRow: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 4,
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: PALETTE.hairline,
+    paddingVertical: 12,
   },
-  boxId: {
+  ledgerKey: {
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 0.9,
+    color: PALETTE.ink,
+  },
+  ledgerVal: {
+    fontSize: 14,
+    fontWeight: '600',
+    fontFamily: MONO,
+    color: PALETTE.ink,
+  },
+  reasonCopy: {
     fontSize: 13,
+    color: '#374151',
+    lineHeight: 19,
+    marginTop: 14,
+    marginBottom: 14,
+  },
+  subSectionTitle: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 1.2,
+    color: PALETTE.muted,
+    marginBottom: 8,
+    marginTop: 4,
+  },
+  boxLedgerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: PALETTE.hairline,
+    paddingVertical: 8,
+  },
+  boxCode: {
+    fontSize: 12,
+    fontFamily: MONO,
     fontWeight: '600',
     color: PALETTE.ink,
-    flex: 1.1,
+    flex: 1.2,
   },
   boxTemp: {
-    fontSize: 13,
-    color: PALETTE.muted,
-    flex: 0.6,
-  },
-  boxStatus: {
     fontSize: 12,
-    fontWeight: '800',
-    flex: 1.2,
+    fontFamily: MONO,
+    color: PALETTE.muted,
+    flex: 0.7,
+  },
+  boxState: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+    flex: 1.1,
     textAlign: 'right',
   },
-  errorBanner: {
-    backgroundColor: PALETTE.spoiledBg,
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 12,
+  slaActions: {
+    marginTop: 14,
   },
-  errorText: {
-    color: PALETTE.spoiled,
-    fontSize: 13,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-  actionsStack: {
-    gap: 11,
-  },
-  tactileBtn: {
-    backgroundColor: '#ffffff',
-    borderRadius: 999,
-    borderWidth: 2,
-    borderBottomWidth: 5,
-    borderColor: PALETTE.border,
-    paddingVertical: 14,
-    paddingHorizontal: 18,
+  ctaBtn: {
+    paddingVertical: 15,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tactileBtnDark: {
-    backgroundColor: PALETTE.ink,
-  },
-  tactileBtnText: {
-    fontSize: 15,
+  ctaBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
     fontWeight: '700',
+    letterSpacing: 1.3,
+  },
+  quickGrid: {
+    borderTopWidth: 1,
+    borderTopColor: PALETTE.hairline,
+  },
+  quickItem: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: PALETTE.hairline,
+    paddingVertical: 12,
+  },
+  quickCode: {
+    fontSize: 13,
+    fontFamily: MONO,
+    fontWeight: '600',
     color: PALETTE.ink,
   },
-  dividerLabel: {
-    textAlign: 'center',
-    fontSize: 12,
-    color: PALETTE.muted,
-    fontWeight: '600',
-    marginTop: 4,
+  quickTag: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.9,
+    color: PALETTE.elm,
   },
   cameraModal: {
     flex: 1,
-    backgroundColor: '#000',
+    backgroundColor: '#000000',
   },
   cameraOverlay: {
     position: 'absolute',
@@ -761,12 +684,12 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   cameraPrompt: {
-    color: '#ffffff',
-    backgroundColor: 'rgba(24, 24, 27, 0.8)',
+    color: '#FFFFFF',
+    backgroundColor: 'rgba(24, 24, 27, 0.85)',
     paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: 999,
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 1.0,
   },
 });
