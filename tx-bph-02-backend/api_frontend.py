@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from aci_margin import MondrianACI
 from database import (
     batch_status,
-    batches_manifest,
     get_active_alerts,
     get_batch_manifest,
     get_batch_status,
@@ -24,9 +23,9 @@ from database import (
     register_batch_manifest,
     verify_hash_chain,
 )
-from ml_residual import FrozenResidualPredictor
-from physics_rta import run_stage1_physics
+from physics_rta import compute_sol_air_temp, run_stage1_physics, solve_rta_two_node_ode
 from rule_engine import get_molecule_profile, nearest_gdp_hub
+import weather_service
 
 router = APIRouter(prefix="/api", tags=["frontend-live"])
 
@@ -38,6 +37,7 @@ _CORRIDORS: dict[str, dict[str, Any]] = {
         "peak_amb_c": 46.2,
         "solar_wm2": 942.0,
         "imd": "IMD Red Heat Alert: Jharsuguda-Bolangir & NH-16 Coastal",
+        "origin_coords": [88.3639, 22.5726],
         "coords": [86.9336, 21.4942],
         "dest": "Berhampur Pharma CFA",
     },
@@ -48,6 +48,7 @@ _CORRIDORS: dict[str, dict[str, Any]] = {
         "peak_amb_c": 44.8,
         "solar_wm2": 895.0,
         "imd": "IMD Orange Heat Advisory: Dhanbad-Gaya Chota Nagpur",
+        "origin_coords": [88.3639, 22.5726],
         "coords": [86.4304, 23.7957],
         "dest": "Patna Pharma CFA",
     },
@@ -58,6 +59,7 @@ _CORRIDORS: dict[str, dict[str, Any]] = {
         "peak_amb_c": 41.5,
         "solar_wm2": 810.0,
         "imd": None,
+        "origin_coords": [88.3639, 22.5726],
         "coords": [88.1411, 25.0108],
         "dest": "Guwahati Pharma CFA",
     },
@@ -83,6 +85,38 @@ _HOLDOVER_ROWS = [
     {"tierId": "active_reefer_14ft", "tierLabel": "Active 14ft Reefer", "ista35CHours": 120.0, "easternIndia52CHours": 74.2, "collapsePct": 38.2},
 ]
 _HOLDOVER_BY_ID = {r["tierId"]: r for r in _HOLDOVER_ROWS}
+_HEATWAVE_ODE_REF: dict[str, float] = {
+    tier: solve_rta_two_node_ode(
+        4.5,
+        4.2,
+        t_amb_c=42.0,
+        solar_w_m2=880.0,
+        fan_amps=1.15 if tier == "ACTIVE_REEFER" else 0.0,
+        door_open=0,
+        packaging_tier=tier,
+    )
+    for tier in ("EPS_GEL", "VIP_PCM", "ACTIVE_REEFER")
+}
+
+
+def _scale_shipper_holdover(
+    tier_id: str,
+    ode_hours: float,
+    peak_amb_c: float,
+    delta_k_asset: float,
+) -> float:
+    """Scale benchtop 2-node ODE holdover onto commercial shipper ISTA/52C calibration."""
+    base_row = _HOLDOVER_BY_ID[tier_id]
+    tier_be = _TIER_TO_BACKEND[tier_id]
+    ista_h = float(base_row["ista35CHours"])
+    e_ind_h = float(base_row["easternIndia52CHours"])
+    if tier_be == "ACTIVE_REEFER":
+        thermal_factor = 1.0 + max(-0.15, (42.0 - peak_amb_c) * 0.015)
+        scaled = e_ind_h * thermal_factor / max(delta_k_asset, 0.85)
+    else:
+        ref_h = max(_HEATWAVE_ODE_REF.get(tier_be, 1.0), 0.1)
+        scaled = e_ind_h * (ode_hours / ref_h)
+    return round(min(ista_h * 1.1, max(4.0, scaled)), 1)
 
 
 class PreDispatchEvalIn(BaseModel):
@@ -213,13 +247,20 @@ def _build_detail(session: Any, batch_id: str) -> dict[str, Any]:
     alerts = get_active_alerts(session, batch_id)
     hub = nearest_gdp_hub(summary["coordinates"][1], summary["coordinates"][0])
 
+    from main import redis_store
+
+    lat_val, lon_val = summary["coordinates"][1], summary["coordinates"][0]
+    w_data, _ = weather_service.get_weather_sync(lat_val, lon_val, redis_store=redis_store)
+    live_amb, live_solar = weather_service.extract_current_conditions(w_data)
+    sol_air_c = round(compute_sol_air_temp(live_amb, live_solar), 1)
+
     series = [
         {
             "tLabel": _ist_str(r["timestamp"]).split(" ")[1],
             "evapAirC": float(r["air_temp"]),
             "glycolCoreC": float(r["core_temp"]),
-            "ambientC": 44.5,
-            "solAirC": 58.2,
+            "ambientC": round(live_amb, 1),
+            "solAirC": sol_air_c,
         }
         for r in rows[-40:]
     ]
@@ -347,22 +388,28 @@ def list_shipments() -> dict[str, Any]:
 
 
 @router.post("/pre-dispatch/evaluate")
-def evaluate_pre_dispatch_api(req: PreDispatchEvalIn) -> dict[str, Any]:
-    from main import aci_engine, ml_predictor
+async def evaluate_pre_dispatch_api(req: PreDispatchEvalIn) -> dict[str, Any]:
+    from main import _fetch_nh16_weather, _fetch_route_eta, aci_engine, ml_predictor, redis_store
 
     profile = get_molecule_profile(req.biologicId)
     corridor = _CORRIDORS[req.corridorId]
     pkg_backend = _TIER_TO_BACKEND[req.packagingTier]
-    base_hold = _HOLDOVER_BY_ID[req.packagingTier]["easternIndia52CHours"]
-    corridor_bonus = 2.8 if req.corridorId == "NH-19" else (4.4 if req.corridorId == "NH-12-27" else 0.0)
-    dep_bonus = 11.1 if req.departureWindow == "overnight" else 0.0
+
+    orig_lon, orig_lat = corridor["origin_coords"]
+    dest_lon, dest_lat = corridor["coords"]
+    (weather_data, weather_source), (base_transit_h, _dist_km, routing_source) = await asyncio.gather(
+        _fetch_nh16_weather(dest_lat, dest_lon),
+        _fetch_route_eta(orig_lat, orig_lon, dest_lat, dest_lon),
+    )
+
+    peak_amb_c, peak_solar = weather_service.extract_window_peaks(weather_data, req.departureWindow)
 
     ml_res = ml_predictor.predict(
-        t_amb_c=corridor["peak_amb_c"],
-        solar_w_m2=corridor["solar_wm2"],
+        t_amb_c=peak_amb_c,
+        solar_w_m2=peak_solar,
         hour_of_day=21.0 if req.departureWindow == "overnight" else 13.0,
-        lat=corridor["coords"][1],
-        lon=corridor["coords"][0],
+        lat=dest_lat,
+        lon=dest_lon,
         fan_amps=1.15 if pkg_backend == "ACTIVE_REEFER" else 0.0,
         door_open=0,
         packaging_tier=pkg_backend,
@@ -373,24 +420,70 @@ def evaluate_pre_dispatch_api(req: PreDispatchEvalIn) -> dict[str, Any]:
         fan_amps=1.15 if pkg_backend == "ACTIVE_REEFER" else 0.0,
         door_open=0,
         light_exposed=0,
-        t_amb_c=corridor["peak_amb_c"],
-        solar_w_m2=corridor["solar_wm2"],
+        t_amb_c=peak_amb_c,
+        solar_w_m2=peak_solar,
         packaging_tier=pkg_backend,
         delta_k_asset=ml_res.delta_k_asset,
     )
+    rta_mean_calibrated = _scale_shipper_holdover(
+        req.packagingTier,
+        phys_res.rta_hours_mean,
+        peak_amb_c,
+        ml_res.delta_k_asset,
+    )
+    redis_store.load_aci_state(aci_engine)
     aci_res = aci_engine.update_and_bound(
         operating_mode=phys_res.operating_mode,
-        rta_hours_mean=phys_res.rta_hours_mean,
+        rta_hours_mean=rta_mean_calibrated,
         delta_t_delay_hours=ml_res.delta_t_delay_hours,
-        t_amb_c=corridor["peak_amb_c"],
+        t_amb_c=peak_amb_c,
     )
-    _ = (profile, aci_res)
 
-    rta_low = round(base_hold + corridor_bonus + dep_bonus, 1)
-    rtt_high = corridor["rtt_high_h"]
+    # Compute live holdover comparison per tier under current corridor conditions
+    ode_by_backend: dict[str, float] = {}
+    holdover_rows = []
+    for base_row in _HOLDOVER_ROWS:
+        tier_be = _TIER_TO_BACKEND[base_row["tierId"]]
+        if tier_be not in ode_by_backend:
+            ode_by_backend[tier_be] = solve_rta_two_node_ode(
+                air_temp=4.5,
+                core_temp=4.2,
+                t_amb_c=peak_amb_c,
+                solar_w_m2=peak_solar,
+                fan_amps=1.15 if tier_be == "ACTIVE_REEFER" else 0.0,
+                door_open=0,
+                packaging_tier=tier_be,
+                delta_k_asset=ml_res.delta_k_asset,
+            )
+        rta_live = _scale_shipper_holdover(
+            base_row["tierId"],
+            ode_by_backend[tier_be],
+            peak_amb_c,
+            ml_res.delta_k_asset,
+        )
+        ista_h = float(base_row["ista35CHours"])
+        collapse = round(max(0.0, ((ista_h - min(ista_h, rta_live)) / ista_h) * 100.0), 1)
+        holdover_rows.append(
+            {
+                "tierId": base_row["tierId"],
+                "tierLabel": base_row["tierLabel"],
+                "ista35CHours": ista_h,
+                "easternIndia52CHours": rta_live,
+                "collapsePct": collapse,
+            }
+        )
+
+    rta_low = round(aci_res.rta_hours_low, 1)
+    rtt_high = round(base_transit_h + ml_res.delta_t_delay_hours, 1)
     buffer_h = 6.0
     cleared = req.nablValid and rta_low >= (rtt_high + buffer_h)
     comp = "≥" if cleared else "<"
+    imd_alert = (
+        f"IMD Red Heat Alert ({peak_amb_c:.1f}°C): {req.corridorId}"
+        if peak_amb_c >= 44.0
+        else (f"IMD Heat Advisory ({peak_amb_c:.1f}°C): {req.corridorId}" if peak_amb_c >= 38.0 else None)
+    )
+    _ = profile
     return {
         "key": f"{req.biologicId}|{req.corridorId}|{req.packagingTier}|{req.departureWindow}|{'valid' if req.nablValid else 'expired'}",
         "cleared": cleared,
@@ -401,13 +494,15 @@ def evaluate_pre_dispatch_api(req: PreDispatchEvalIn) -> dict[str, Any]:
         "bufferHours": buffer_h,
         "nablLockActive": not req.nablValid,
         "nablLockReason": None if req.nablValid else "ISO 17025 / NABL certificate expired — probe pairing blocked cryptographically",
+        "weatherSource": weather_source,
+        "routingSource": routing_source,
         "weather": {
-            "peakAmbientC": corridor["peak_amb_c"],
-            "shortwaveIrradianceWm2": corridor["solar_wm2"],
-            "imdAlertFlag": corridor["imd"],
+            "peakAmbientC": peak_amb_c,
+            "shortwaveIrradianceWm2": peak_solar,
+            "imdAlertFlag": imd_alert,
             "corridorLabel": corridor["label"],
         },
-        "holdoverComparison": _HOLDOVER_ROWS,
+        "holdoverComparison": holdover_rows,
     }
 
 

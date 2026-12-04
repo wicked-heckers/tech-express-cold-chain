@@ -47,6 +47,7 @@ from ml_residual import FrozenResidualPredictor
 from physics_rta import estimate_vehicle_moving, run_stage1_physics
 from redis_store import RedisStore, WS_CHANNEL
 from rule_engine import compute_time_weighted_mkt, compute_usp_mkt, evaluate_batch_state, get_molecule_profile
+import weather_service
 
 BASE_DIR = Path(__file__).resolve().parent
 WEATHER_CACHE_PATH = BASE_DIR / "data" / "nh16_weather_cache.json"
@@ -382,12 +383,19 @@ def _process_packet_sync(
     hour_of_day = float(ts_dt.hour)
     shared_override = redis_store.get_demo_ambient_override()
     effective_override = shared_override if shared_override is not None else demo_ambient_override_c
-    t_amb = (
-        packet.ambient_temp_c
-        if packet.ambient_temp_c is not None
-        else (effective_override if effective_override is not None else 38.0)
-    )
-    solar = packet.solar_w_m2 if packet.solar_w_m2 is not None else (750.0 if 8 <= hour_of_day <= 17 else 0.0)
+    if packet.ambient_temp_c is not None and packet.solar_w_m2 is not None:
+        t_amb = packet.ambient_temp_c
+        solar = packet.solar_w_m2
+    elif effective_override is not None:
+        t_amb = packet.ambient_temp_c if packet.ambient_temp_c is not None else effective_override
+        solar = packet.solar_w_m2 if packet.solar_w_m2 is not None else (750.0 if 8 <= hour_of_day <= 17 else 0.0)
+    else:
+        w_data, _w_src = weather_service.get_weather_sync(
+            packet.lat, packet.lon, redis_store=redis_store
+        )
+        live_amb, live_solar = weather_service.extract_current_conditions(w_data, hour_of_day)
+        t_amb = packet.ambient_temp_c if packet.ambient_temp_c is not None else live_amb
+        solar = packet.solar_w_m2 if packet.solar_w_m2 is not None else live_solar
     redis_store.load_aci_state(aci_engine)
 
     with get_session() as session:
@@ -673,39 +681,14 @@ async def ingest_telemetry_batch(packets: list[TelemetryPacket]) -> dict[str, An
 
 
 async def _fetch_nh16_weather(lat: float = 20.4625, lon: float = 85.8830) -> tuple[dict[str, Any], str]:
-    """Fetch live Open-Meteo hourly forecast using OPEN_METEO_BASE_URL with local fallback."""
-    cur = get_settings()
-    url = (
-        f"{cur.open_meteo_base_url}"
-        f"?latitude={lat}&longitude={lon}"
-        "&hourly=temperature_2m,shortwave_radiation&timezone=Asia%2FKolkata"
+    """Fetch live Open-Meteo hourly forecast using weather_service with 15-min cache & fallback."""
+    return await weather_service.fetch_weather_async(
+        lat=lat,
+        lon=lon,
+        redis_store=redis_store,
+        async_client_cls=httpx.AsyncClient,
+        use_cache=True,
     )
-    try:
-        async with httpx.AsyncClient(timeout=2.5) as client:
-            resp = await client.get(url)
-            resp.raise_for_status()
-            data = resp.json()
-            hourly = data.get("hourly") or {}
-            temps = [v for v in (hourly.get("temperature_2m") or []) if v is not None]
-            solars = [v for v in (hourly.get("shortwave_radiation") or []) if v is not None]
-            if temps and solars:
-                return data, "open_meteo_live"
-    except Exception:
-        pass
-
-    try:
-        cached = json.loads(WEATHER_CACHE_PATH.read_text(encoding="utf-8"))
-        return cached, "nh16_weather_cache_fallback"
-    except Exception:
-        return (
-            {
-                "hourly": {
-                    "temperature_2m": [42.0] * 24,
-                    "shortwave_radiation": [900.0] * 24,
-                }
-            },
-            "hardcoded_worst_case_fallback",
-        )
 
 
 async def _fetch_route_eta(

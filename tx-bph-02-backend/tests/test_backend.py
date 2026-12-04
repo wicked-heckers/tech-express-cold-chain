@@ -25,6 +25,7 @@ from rule_engine import compute_usp_mkt, evaluate_batch_state
 @pytest.fixture()
 def isolated_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     import main
+    import weather_service
 
     db_file = tmp_path / "test_coldchain.db"
     db_url = f"sqlite:///{db_file.as_posix()}"
@@ -38,6 +39,11 @@ def isolated_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     main.redis_store._sync_client = None
     main.redis_store._async_client = None
     main.redis_store.available = False
+    weather_service.clear_weather_cache()
+    monkeypatch.setattr(
+        "weather_service._fetch_open_meteo_sync_http",
+        lambda *_a, **_k: weather_service._load_static_fallback(),
+    )
     init_db(db_url)
     return db_url
 
@@ -1192,3 +1198,107 @@ def test_task016_frontend_live_api_routes(isolated_db: str) -> None:
         )
         assert sign.status_code == 200
         assert sign.json()["dossier"]["status"] == "SIGNED & LOCKED"
+
+
+def test_task019_real_weather_cache_and_live_frontend_eval(
+    isolated_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from main import app
+    import weather_service
+
+    weather_calls = {"n": 0}
+    sample_open_meteo = {
+        "current": {"temperature_2m": 31.4, "shortwave_radiation": 640.0},
+        "hourly": {
+            "time": [f"2026-12-04T{h:02d}:00" for h in range(24)],
+            "temperature_2m": [22.0 if (h < 6 or h >= 18) else 33.2 for h in range(24)],
+            "shortwave_radiation": [0.0 if (h < 6 or h >= 18) else 710.0 for h in range(24)],
+        },
+    }
+
+    class FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self._payload
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, *_args, **_kwargs):
+            if "open-meteo" in str(url):
+                weather_calls["n"] += 1
+                return FakeResp(sample_open_meteo)
+            return FakeResp({"routes": [{"duration": 21600.0, "distance": 430000.0}]})
+
+    weather_service.clear_weather_cache()
+    monkeypatch.setattr("main.httpx.AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr("weather_service.httpx.AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(
+        "weather_service._fetch_open_meteo_sync_http",
+        lambda *_a, **_k: (sample_open_meteo, "open_meteo_live"),
+    )
+
+    with TestClient(app) as client:
+        # 1. /api/pre-dispatch/evaluate uses real Open-Meteo forecast & OSRM transit, not hardcoded 46.2C/942W
+        pd_day = client.post(
+            "/api/pre-dispatch/evaluate",
+            json={
+                "biologicId": "trastuzumab",
+                "corridorId": "NH-16",
+                "packagingTier": "vip_pcm_5c",
+                "departureWindow": "daytime",
+                "nablValid": True,
+            },
+        )
+        assert pd_day.status_code == 200
+        day_json = pd_day.json()
+        assert day_json["weather"]["peakAmbientC"] == 33.2
+        assert day_json["weather"]["shortwaveIrradianceWm2"] == 710.0
+        assert day_json["weatherSource"] == "open_meteo_live"
+        assert day_json["routingSource"] == "osrm_live"
+
+        # 2. Second request for nearby coordinates hits 15-min spatial cache (no extra Open-Meteo call)
+        pd_day2 = client.post(
+            "/api/pre-dispatch/evaluate",
+            json={
+                "biologicId": "adalimumab",
+                "corridorId": "NH-16",
+                "packagingTier": "vip_pcm_5c",
+                "departureWindow": "overnight",
+                "nablValid": True,
+            },
+        )
+        assert pd_day2.status_code == 200
+        assert pd_day2.json()["weather"]["peakAmbientC"] == 22.0
+        assert weather_calls["n"] == 1
+
+        # 3. Telemetry packet without ambient_temp_c uses cached/live Open-Meteo current temp (31.4C)
+        tel = client.post(
+            "/telemetry",
+            json={
+                "batch_id": "LIVE-WX-01",
+                "timestamp": "2026-12-04T12:30:00Z",
+                "air_temp": 5.0,
+                "core_temp": 4.5,
+                "fan_amps": 1.15,
+                "door_open": 0,
+                "light_exposed": 0,
+                "lat": 20.4625,
+                "lon": 85.8830,
+            },
+        )
+        assert tel.status_code == 200
+        # sol-air at 33.2C/710W or 31.4C/640W != hardcoded 38.0C/750W (60.16C)
+        assert tel.json()["pipeline_metrics"]["t_sol_air_c"] != 60.16

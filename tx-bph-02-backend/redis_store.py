@@ -136,6 +136,30 @@ class RedisStore:
             self._sync_client = None
             self.available = False
 
+    def get_json_cache(self, key: str) -> dict[str, Any] | None:
+        """Read a JSON-encoded cache entry from Redis if connected."""
+        client = self._ensure_sync_client()
+        if not client:
+            return None
+        try:
+            raw = client.get(key)
+            return json.loads(raw) if raw else None
+        except Exception:
+            self._sync_client = None
+            self.available = False
+            return None
+
+    def set_json_cache(self, key: str, value: dict[str, Any], ttl_seconds: int = 900) -> None:
+        """Write a JSON-encoded cache entry with TTL to Redis if connected."""
+        client = self._ensure_sync_client()
+        if not client:
+            return
+        try:
+            client.setex(key, ttl_seconds, json.dumps(value))
+        except Exception:
+            self._sync_client = None
+            self.available = False
+
     async def get_async_client(self) -> aioredis.Redis | None:
         """Return connected async Redis client or None if unreachable."""
         if self._async_client is not None:

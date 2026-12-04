@@ -121,6 +121,8 @@ export interface PreDispatchEvaluation {
   nablLockActive: boolean;
   nablLockReason?: string;
   weather: RouteWeatherSummary;
+  weatherSource?: string;
+  routingSource?: string;
   holdoverComparison: HoldoverComparisonRow[];
 }
 

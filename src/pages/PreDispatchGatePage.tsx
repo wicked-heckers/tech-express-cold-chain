@@ -495,11 +495,38 @@ export function PreDispatchGatePage() {
             <div className="absolute top-0 right-0 w-64 h-64 bg-gradient-to-br from-orange-200/20 to-red-200/20 rounded-full blur-3xl -translate-y-20 translate-x-20" />
             
             <div className="relative z-10 px-5 py-4">
-              <div className="flex items-center gap-2 mb-3">
-                <svg className="h-5 w-5 text-orange-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 104 0 2 2 0 012-2h1.064M15 20.488V18a2 2 0 012-2h3.064M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                <h3 className="text-sm font-black uppercase tracking-wider text-slate-900">Live Route Conditions</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-2">
+                  <svg className="h-5 w-5 text-orange-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 104 0 2 2 0 012-2h1.064M15 20.488V18a2 2 0 012-2h3.064M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                  <h3 className="text-sm font-black uppercase tracking-wider text-slate-900">Live Route Conditions</h3>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider ${
+                      evaluation.weatherSource === 'open_meteo_live'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                        : 'border-slate-200 bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        evaluation.weatherSource === 'open_meteo_live' ? 'bg-emerald-500' : 'bg-slate-400'
+                      }`}
+                    />
+                    {evaluation.weatherSource === 'open_meteo_live'
+                      ? 'Open-Meteo Live'
+                      : evaluation.weatherSource === 'nh16_weather_cache_fallback'
+                        ? 'Cached Weather'
+                        : 'Replay Snapshot'}
+                  </span>
+                  {evaluation.routingSource === 'osrm_live' && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                      OSRM Live
+                    </span>
+                  )}
+                </div>
               </div>
               
               <div className="flex flex-wrap items-center justify-between gap-4">
