@@ -59,47 +59,47 @@ export function HoldoverTooltip({
     requiredHours === undefined || row.easternIndia52CHours >= requiredHours;
 
   return (
-    <div className="rounded-lg border border-slate-300 bg-white/95 px-3.5 py-2.5 text-xs shadow-lg backdrop-blur-xs">
-      <div className="mb-1.5 flex items-center justify-between gap-3 border-b border-slate-100 pb-1.5">
-        <span className="font-semibold text-slate-900">{row.tierLabel}</span>
+    <div className="rounded-2xl border-2 border-slate-300 bg-white/98 backdrop-blur-xl px-4 py-3.5 text-xs shadow-2xl">
+      <div className="mb-2.5 flex items-center justify-between gap-4 border-b-2 border-slate-100 pb-2">
+        <span className="font-black text-slate-900 text-sm">{row.tierLabel}</span>
         {requiredHours !== undefined && (
           <span
             className={cn(
-              'rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide',
+              'rounded-lg px-2.5 py-1 text-[10px] font-black uppercase tracking-wider shadow-sm',
               meetsGate
-                ? 'bg-emerald-50 text-[#059669]'
-                : 'bg-red-50 text-[#DC2626]',
+                ? 'bg-gradient-to-r from-emerald-500 to-green-500 text-white'
+                : 'bg-gradient-to-r from-red-500 to-rose-500 text-white',
             )}
           >
-            {meetsGate ? 'Passes Gate' : 'Below Gate'}
+            {meetsGate ? '✓ PASSES' : '✗ FAILS'}
           </span>
         )}
       </div>
 
-      <dl className="space-y-1">
-        <div className="flex items-center justify-between gap-5">
-          <dt className="flex items-center gap-1.5 text-slate-600">
-            <span className="inline-block h-2 w-2 rounded-xs bg-[#64748b]" />
+      <dl className="space-y-2">
+        <div className="flex items-center justify-between gap-6">
+          <dt className="flex items-center gap-2 text-slate-600 font-medium">
+            <span className="inline-block h-3 w-3 rounded bg-[#64748b] shadow-sm" />
             ISTA 7D (35°C)
           </dt>
-          <dd className="tabular-telemetry font-semibold text-slate-900">
+          <dd className="tabular-telemetry font-black text-slate-900 text-sm">
             {row.ista35CHours.toFixed(1)}h
           </dd>
         </div>
 
-        <div className="flex items-center justify-between gap-5">
-          <dt className="flex items-center gap-1.5 text-slate-600">
+        <div className="flex items-center justify-between gap-6">
+          <dt className="flex items-center gap-2 text-slate-600 font-medium">
             <span
               className={cn(
-                'inline-block h-2 w-2 rounded-xs',
+                'inline-block h-3 w-3 rounded shadow-sm',
                 meetsGate ? 'bg-[#059669]' : 'bg-[#DC2626]',
               )}
             />
-            Eastern India Van (52°C)
+            India Van (52°C)
           </dt>
           <dd
             className={cn(
-              'tabular-telemetry font-bold',
+              'tabular-telemetry font-black text-sm',
               meetsGate ? 'text-[#059669]' : 'text-[#DC2626]',
             )}
           >
@@ -107,9 +107,9 @@ export function HoldoverTooltip({
           </dd>
         </div>
 
-        <div className="flex items-center justify-between gap-5 border-t border-slate-100 pt-1">
-          <dt className="font-medium text-slate-600">% Collapse</dt>
-          <dd className="tabular-telemetry font-bold text-[#D97706]">
+        <div className="flex items-center justify-between gap-6 border-t-2 border-slate-100 pt-2">
+          <dt className="font-black text-slate-700">% Collapse</dt>
+          <dd className="tabular-telemetry font-black text-[#D97706] text-sm">
             −{row.collapsePct.toFixed(1)}%
           </dd>
         </div>
@@ -156,53 +156,67 @@ export function HoldoverBarChart({
   return (
     <section
       aria-label="ISTA 7D vs Eastern India Van Thermal Holdover Comparison"
-      className={cn('surface-card p-4.5', className)}
+      className={cn('relative overflow-hidden rounded-2xl border-2 border-slate-200 bg-gradient-to-br from-white to-slate-50/50 shadow-xl p-6 animate-rise stagger-4', className)}
     >
-      <div className="mb-3 flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-bold tracking-tight text-slate-950">
-              Box Survival: Standard Lab (35°C) vs. Real Indian Van (52°C)
-            </h3>
-            {onSelectTier && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
-                <MousePointerClick className="h-3 w-3 text-slate-500" aria-hidden="true" />
-                Click any bar to test
+      {/* Decorative background elements */}
+      <div className="absolute top-0 right-0 w-96 h-96 bg-gradient-to-br from-blue-100/30 to-purple-100/30 rounded-full blur-3xl -translate-y-32 translate-x-32" />
+      
+      <div className="relative z-10">
+        <div className="mb-5 flex flex-wrap items-start justify-between gap-4 border-b-2 border-slate-200/70 pb-4">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 shadow-lg shadow-blue-500/20">
+                <svg className="h-5 w-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                </svg>
+              </div>
+              <h3 className="text-base font-black tracking-tight text-slate-950">
+                Packaging Performance: Lab vs. Real-World Conditions
+              </h3>
+              {onSelectTier && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-blue-200 bg-gradient-to-r from-blue-50 to-indigo-50 px-3 py-1 text-[10px] font-black uppercase tracking-wide text-blue-700 shadow-sm">
+                  <MousePointerClick className="h-3 w-3" aria-hidden="true" />
+                  Click to Test
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              <span className="inline-flex items-center gap-1 font-bold text-amber-700">
+                <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                </svg>
+                34.5%–38.4% holdover collapse
               </span>
-            )}
+              {' '}under 52°C Eastern India van ambient
+              <span className="mx-2">•</span>
+              <span className="font-bold text-emerald-700">
+                VIP + +5°C PCM survives 59.6h
+              </span>
+            </p>
           </div>
-          <p className="text-[11.5px] text-slate-500">
-            <span className="font-semibold text-[#D97706]">
-              34.5%–38.4% holdover collapse under 52°C Eastern India van ambient
-            </span>{' '}
-            ·{' '}
-            <span className="font-semibold text-[#059669]">
-              VIP + +5°C PCM survives 59.6h
-            </span>
-          </p>
-        </div>
 
-        {selectedRow && (
-          <div
-            data-testid="selected-tier-summary"
-            className={cn(
-              'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold shrink-0',
-              selectedBelowGate
-                ? 'border-red-200 bg-red-50 text-[#DC2626]'
-                : 'border-emerald-200 bg-emerald-50 text-[#059669]',
-            )}
-          >
-            <SelectedIcon className="h-3.5 w-3.5 shrink-0" />
-            <span>
-              Selected Tier: {selectedRow.tierLabel} (
-              <span className="tabular-telemetry">
-                {selectedRow.easternIndia52CHours.toFixed(1)}h
+          {selectedRow && (
+            <div
+              data-testid="selected-tier-summary"
+              className={cn(
+                'inline-flex items-center gap-2 rounded-xl border-2 px-4 py-2 text-xs font-black shadow-lg shrink-0',
+                selectedBelowGate
+                  ? 'border-red-400 bg-gradient-to-r from-red-500 to-rose-500 text-white shadow-red-500/30'
+                  : 'border-emerald-400 bg-gradient-to-r from-emerald-500 to-green-500 text-white shadow-emerald-500/30',
+              )}
+            >
+              <SelectedIcon className="h-4 w-4 shrink-0" />
+              <span>
+                SELECTED: {selectedRow.tierLabel}
+                {' '}(
+                <span className="tabular-telemetry">
+                  {selectedRow.easternIndia52CHours.toFixed(1)}h
+                </span>
+                )
               </span>
-              )
-            </span>
-          </div>
-        )}
-      </div>
+            </div>
+          )}
+        </div>
 
       <div className="w-full">
         <ResponsiveContainer width="100%" height={270}>
@@ -360,6 +374,7 @@ export function HoldoverBarChart({
             )}
           </BarChart>
         </ResponsiveContainer>
+      </div>
       </div>
     </section>
   );
