@@ -5,6 +5,7 @@ import { AppShell } from './components/layout/AppShell';
 import { AppStateProvider } from './context/AppStateContext';
 import { ControlTowerPage } from './pages/ControlTowerPage';
 import { PreDispatchGatePage } from './pages/PreDispatchGatePage';
+import { PublicVerifyPage } from './pages/PublicVerifyPage';
 import { QaAuditPage } from './pages/QaAuditPage';
 import { ShipmentSimulatorPage } from './pages/ShipmentSimulatorPage';
 import { UnitEconomicsPage } from './pages/UnitEconomicsPage';
@@ -22,6 +23,7 @@ export function AppRoutes() {
         <Route path="/shipments/:id" element={<ShipmentSimulatorPage />} />
         <Route path="/qa-audit" element={<QaAuditPage />} />
         <Route path="/analytics" element={<UnitEconomicsPage />} />
+        <Route path="/verify" element={<PublicVerifyPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

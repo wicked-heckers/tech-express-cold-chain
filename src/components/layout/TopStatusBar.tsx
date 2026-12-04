@@ -58,6 +58,9 @@ function resolveRouteContextLabel(pathname: string): string {
   if (pathname === '/analytics') {
     return 'Unit Economics & ROI';
   }
+  if (pathname === '/verify') {
+    return 'Public Batch Verification';
+  }
   return 'Live Control Tower';
 }
 
@@ -78,8 +81,19 @@ export function TopStatusBar({
   const { mode, setMode, toast, dismissToast } = useAppState();
   const { pathname } = useLocation();
   const [tooltipOpen, setTooltipOpen] = useState(false);
+  const [nextPacketSec, setNextPacketSec] = useState(59);
   const tooltipContainerRef = useRef<HTMLDivElement>(null);
   const tooltipId = useId();
+
+  useEffect(() => {
+    if (mode !== 'LIVE') {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setNextPacketSec((prev) => (prev <= 1 ? 60 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [mode]);
 
   useEffect(() => {
     if (!tooltipOpen) {
@@ -150,6 +164,14 @@ export function TopStatusBar({
             </span>
             <span>{isLive ? 'LIVE TELEMETRY' : 'REPLAY SNAPSHOT'}</span>
           </div>
+          {isLive && (
+            <span
+              aria-label="1-minute telemetry heartbeat"
+              className="hidden lg:inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-mono text-slate-600 tabular-telemetry"
+            >
+              Next packet in {nextPacketSec}s
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">

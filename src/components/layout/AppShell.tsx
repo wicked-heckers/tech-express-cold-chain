@@ -4,6 +4,7 @@ import {
   BarChart3,
   ClipboardCheck,
   Flame,
+  QrCode,
   ShieldCheck,
   ShieldPlus,
   X,
@@ -174,12 +175,31 @@ export function AppShell({ children }: AppShellProps) {
           {renderNavLinks(false)}
         </div>
 
-        <div className="px-4 py-3.5 border-t border-white/[0.07] flex items-center justify-between text-[10.5px] font-mono text-slate-500 tabular-telemetry">
-          <span>ANNEX 16 / ALCOA+</span>
-          <span className="inline-flex items-center gap-1.5 text-emerald-400">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-            READY
-          </span>
+        <div className="border-t border-white/[0.07]">
+          <NavLink
+            to="/verify"
+            className={({ isActive }) =>
+              cn(
+                'mx-3 mt-3 flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[12px] font-semibold transition-colors',
+                isActive
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                  : 'border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/[0.08] hover:text-white',
+              )
+            }
+          >
+            <span className="flex items-center gap-2">
+              <QrCode className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+              <span>Public Batch Verify</span>
+            </span>
+            <span className="text-[10px] font-mono text-slate-400">/verify</span>
+          </NavLink>
+          <div className="px-4 py-3.5 flex items-center justify-between text-[10.5px] font-mono text-slate-500 tabular-telemetry">
+            <span>ANNEX 16 / ALCOA+</span>
+            <span className="inline-flex items-center gap-1.5 text-emerald-400">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              READY
+            </span>
+          </div>
         </div>
       </aside>
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+import json
 from pathlib import Path
 
 import pytest
@@ -2827,3 +2829,323 @@ def test_custom_corridor_dispatch_lifecycle(isolated_db: str) -> None:
         assert stressed.status_code == 200
         assert stressed.json()["activeScenario"] == "heatwave_shift"
         client.post("/api/system/replay-mode", json={"replayMode": False})
+
+
+def test_v1_drugs_catalog_and_custom_formulation(isolated_db: str) -> None:
+    from main import app
+
+    with TestClient(app) as client:
+        res = client.get("/api/v1/drugs")
+        assert res.status_code == 200
+        drugs = {d["drug_id"]: d for d in res.json()["drugs"]}
+        assert {"trastuzumab", "adalimumab", "insulin_glargine", "bevacizumab", "rituximab", "pegfilgrastim"} <= set(drugs)
+        assert drugs["trastuzumab"]["tor_policy"] == "FORMULATION_DEPENDENT"
+        assert drugs["trastuzumab"]["tor_budget_minutes"] == 0.0
+        assert drugs["adalimumab"]["tor_budget_minutes"] == 20160.0
+        assert drugs["adalimumab"]["allow_re_refrigeration"] is False
+        assert drugs["pegfilgrastim"]["tor_budget_minutes"] == 2880.0
+
+        add_res = client.post(
+            "/api/v1/drugs/formulations",
+            json={
+                "drug_id": "trastuzumab_trazimera",
+                "display_name": "Trastuzumab-qyyp (Trazimera)",
+                "brand_ref": "Trazimera Biosimilar",
+                "tor_policy": "SINGLE_PERIOD_TOR",
+                "tor_max_c": 30.0,
+                "ceiling_lockout_c": 30.0,
+                "tor_budget_minutes": 2880.0,
+                "label_reference_note": "Trazimera single-period RT allowance up to 30C for 48h",
+            },
+        )
+        assert add_res.status_code == 201
+        assert add_res.json()["formulation"]["is_custom_formulation"] is True
+
+
+def test_v1_duplicate_1m_packet_idempotent_tor(isolated_db: str) -> None:
+    from main import app
+
+    with TestClient(app) as client:
+        client.post(
+            "/api/v1/shipments",
+            json={"shipment_id": "V1-IDEMP-01", "drug_id": "pegfilgrastim"},
+        )
+        t0 = datetime(2026, 12, 4, 10, 0, tzinfo=timezone.utc)
+        for m in range(3):
+            pkt = {
+                "shipment_id": "V1-IDEMP-01",
+                "device_id": "GW-01",
+                "event_ts_utc": (t0 + timedelta(minutes=m + 1)).isoformat(),
+                "temps": {"evap_air_c": 19.0, "glycol_core_c": 18.0, "rear_door_c": 19.2, "ambient_c": 40.0},
+                "electrical": {"ct_amps": 10.2, "door_open": False, "light_lux": 0.0},
+                "imu": {"peak_shock_g": 0.5, "vibration_rms_g": 0.2, "max_tilt_deg": 2.0},
+                "gps": {"lat": 20.5, "lon": 85.9, "speed_kmh": 45.0},
+                "comms": {"link_type": "LTE_CAT1", "rssi_dbm": -75, "flash_queue_depth": 0},
+            }
+            r1 = client.post("/api/v1/telemetry/ingest", json=pkt)
+            assert r1.status_code == 200
+            assert r1.json()["duplicate_ignored"] is False
+
+        tor_before = client.get("/api/v1/shipments/V1-IDEMP-01/dashboard").json()["life_expectancy_summary"]["tor_consumed_minutes"]
+        dup_res = client.post("/api/v1/telemetry/ingest", json=pkt)
+        assert dup_res.status_code == 200
+        assert dup_res.json()["duplicate_ignored"] is True
+        tor_after = client.get("/api/v1/shipments/V1-IDEMP-01/dashboard").json()["life_expectancy_summary"]["tor_consumed_minutes"]
+        assert tor_after == tor_before
+        assert client.get("/api/v1/shipments/V1-IDEMP-01/verify-chain").json()["valid"] is True
+
+
+def test_v1_two_hour_freeze_mkt_lie_quarantines_all_6_drugs(isolated_db: str) -> None:
+    from database import get_session, list_drugs_catalog
+    from drug_life_engine import evaluate_all_drugs_counterfactual
+
+    t0 = datetime(2026, 12, 4, 8, 0, tzinfo=timezone.utc)
+    rows = []
+    # 120 minutes at -2.5C + 360 minutes at +7.2C -> time-weighted MKT < 8.0C yet freeze_locked=True
+    for m in range(480):
+        core = -2.5 if m < 120 else 7.2
+        rows.append(
+            {
+                "id": m + 1,
+                "timestamp": (t0 + timedelta(minutes=m)).isoformat(),
+                "core_temp": core,
+                "air_temp": core - 0.5,
+                "rear_temp": core + 0.2,
+                "fan_amps": 10.5,
+                "door_open": 0,
+                "shock_g": 0.4,
+                "vibration_rms_g": 0.2,
+                "max_tilt_deg": 2.0,
+                "is_valid_reading": True,
+            }
+        )
+    with get_session() as session:
+        catalog = list_drugs_catalog(session)
+    comps = evaluate_all_drugs_counterfactual(rows, catalog)
+    assert len(comps) >= 6
+    for c in comps:
+        assert c["freeze_locked"] is True
+        assert c["usability_verdict"] == "QUARANTINE_HOLD_FREEZE_LOCKED"
+
+    from drug_life_engine import evaluate_drug_timeline
+    first_eval = evaluate_drug_timeline(rows, catalog[0])
+    assert first_eval["usp_mkt_c"] <= 8.0
+    assert first_eval["mkt_verdict"] == "PASS"
+    assert first_eval["mkt_falsely_passes_freeze"] is True
+
+
+def test_v1_three_hour_18c_excursion_6_drug_split(isolated_db: str) -> None:
+    from database import get_session, list_drugs_catalog
+    from drug_life_engine import evaluate_all_drugs_counterfactual
+
+    t0 = datetime(2026, 12, 4, 8, 0, tzinfo=timezone.utc)
+    rows = [
+        {
+            "id": m + 1,
+            "timestamp": (t0 + timedelta(minutes=m)).isoformat(),
+            "core_temp": 4.8 if m == 0 else 18.0,
+            "air_temp": 19.2,
+            "rear_temp": 19.0,
+            "fan_amps": 9.5,
+            "door_open": 0,
+            "shock_g": 0.5,
+            "vibration_rms_g": 0.2,
+            "max_tilt_deg": 2.0,
+            "is_valid_reading": True,
+        }
+        for m in range(181)  # 180 minutes after t=0 at 18C
+    ]
+    with get_session() as session:
+        catalog = list_drugs_catalog(session)
+    by_id = {c["drug_id"]: c for c in evaluate_all_drugs_counterfactual(rows, catalog)}
+    assert by_id["adalimumab"]["usability_verdict"] == "TOR_BUDGET_ACTIVE"
+    assert 99.0 <= by_id["adalimumab"]["pct_remaining"] <= 99.2
+    assert by_id["insulin_glargine"]["usability_verdict"] == "TOR_BUDGET_ACTIVE"
+    assert 99.4 <= by_id["insulin_glargine"]["pct_remaining"] <= 99.7
+    assert by_id["pegfilgrastim"]["usability_verdict"] == "TOR_BUDGET_ACTIVE"
+    assert 93.5 <= by_id["pegfilgrastim"]["pct_remaining"] <= 94.0
+    assert by_id["bevacizumab"]["usability_verdict"] == "QUARANTINE_HOLD_EXCURSION"
+    assert by_id["rituximab"]["usability_verdict"] == "QUARANTINE_HOLD_EXCURSION"
+    assert by_id["trastuzumab"]["usability_verdict"] == "VERIFY_FORMULATION_LABEL"
+
+
+def test_v1_out_of_order_flash_backfill_rebuilds_segments(isolated_db: str) -> None:
+    from main import app
+
+    with TestClient(app) as client:
+        client.post("/api/v1/shipments", json={"shipment_id": "V1-BACKFILL-01", "drug_id": "adalimumab"})
+        res = client.post("/api/v1/simulator/inject/offline_lora_flash_backfill?shipment_id=V1-BACKFILL-01")
+        assert res.status_code == 200
+        chain = client.get("/api/v1/shipments/V1-BACKFILL-01/verify-chain").json()
+        assert chain["valid"] is True
+        dash = client.get("/api/v1/shipments/V1-BACKFILL-01/dashboard").json()
+        assert len(dash["highlighted_segments"]) >= 1
+
+
+def test_v1_imu_road_bump_public_verify_and_audit_pdf(isolated_db: str) -> None:
+    from main import app
+
+    with TestClient(app) as client:
+        client.post(
+            "/api/v1/shipments",
+            json={"shipment_id": "V1-RITUX-01", "lot_number": "LOT-RITUX-99", "drug_id": "rituximab"},
+        )
+        inj = client.post("/api/v1/simulator/inject/road_bump_imu_6_2g?shipment_id=V1-RITUX-01")
+        assert inj.status_code == 200
+        assert inj.json()["latest_result"]["usability_verdict"] == "QUARANTINE_HOLD_AGITATION"
+
+        pub = client.get("/api/v1/public/verify/LOT-RITUX-99")
+        assert pub.status_code == 200
+        pub_data = pub.json()
+        assert pub_data["found"] is True
+        assert pub_data["verdict"] == "QUARANTINED_DO_NOT_DISPENSE"
+        assert pub_data["checks"]["road_bump_imu"]["status"] == "FAIL"
+        assert pub_data["checks"]["sha256_chain"]["status"] == "PASS"
+        # Ensure GPS lat/lon keys are never exposed on public endpoint
+        dumped = json.dumps(pub_data)
+        assert '"lat"' not in dumped
+        assert '"lon"' not in dumped
+
+        pdf_res = client.get("/api/v1/shipments/V1-RITUX-01/audit-pdf")
+        assert pdf_res.status_code == 200
+        assert pdf_res.headers["content-type"] == "application/pdf"
+        assert len(pdf_res.headers.get("x-audit-sha256", "")) == 64
+        assert pdf_res.content.startswith(b"%PDF-")
+
+
+def test_hardware_sim_1min_packet_generation() -> None:
+    from api_v1 import V1TelemetryIngestIn
+    from scripts.hardware_sim_1min import build_packet_for_tick
+
+    t0 = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
+    for idx in range(30):
+        raw = build_packet_for_tick("SHIP-SIM-01", "GW-01", idx, 30, "all_scenarios", t0 + timedelta(minutes=idx))
+        validated = V1TelemetryIngestIn(**raw)
+        assert validated.shipment_id == "SHIP-SIM-01"
+
+
+def test_v1_status_sync_with_api_shipments_and_ist_segment_labels(isolated_db: str) -> None:
+    from main import app
+
+    with TestClient(app) as client:
+        client.post(
+            "/api/v1/shipments",
+            json={"shipment_id": "V1-SYNC-FRZ", "drug_id": "insulin_glargine"},
+        )
+        t0 = datetime(2026, 12, 4, 10, 0, tzinfo=timezone.utc)
+        # Freeze at t+1, then recover to +4.8C at t+2
+        for m, core in [(1, -2.5), (2, 4.8)]:
+            client.post(
+                "/api/v1/telemetry/ingest",
+                json={
+                    "shipment_id": "V1-SYNC-FRZ",
+                    "device_id": "GW-SYNC",
+                    "event_ts_utc": (t0 + timedelta(minutes=m)).isoformat(),
+                    "temp_core_c": core,
+                    "temp_air_c": core - 0.5,
+                    "temp_rear_c": core + 0.2,
+                },
+            )
+        fleet = {s["id"]: s for s in client.get("/api/shipments").json()["shipments"]}
+        assert fleet["V1-SYNC-FRZ"]["status"] == "LOCKED"
+        assert fleet["V1-SYNC-FRZ"]["freezeLocked"] is True
+
+        dash = client.get("/api/v1/shipments/V1-SYNC-FRZ/dashboard").json()
+        detail = client.get("/api/shipments/V1-SYNC-FRZ").json()
+        seg = dash["highlighted_segments"][0]
+        assert "start_time_label_ist" in seg and "end_time_label_ist" in seg
+        detail_labels = {pt["timeLabel"] for pt in detail["telemetrySeries"]}
+        assert seg["start_time_label_ist"] in detail_labels
+
+
+def test_v1_simulator_control_injectors_and_stress_test_segment_sync(isolated_db: str) -> None:
+    import time as _time
+    from main import app
+
+    with TestClient(app) as client:
+        client.post(
+            "/api/v1/shipments",
+            json={"shipment_id": "V1-SIM-CTRL", "drug_id": "adalimumab"},
+        )
+        # Start background 1m emitter at 60x (1s/tick) and verify immediate tick emission
+        start_res = client.post(
+            "/api/v1/simulator/control",
+            json={"action": "start", "speed": "60x", "shipment_id": "V1-SIM-CTRL"},
+        )
+        assert start_res.status_code == 200
+        assert start_res.json()["simulator_state"]["running"] is True
+        _time.sleep(1.3)
+        stop_res = client.post(
+            "/api/v1/simulator/control",
+            json={"action": "stop", "speed": "60x", "shipment_id": "V1-SIM-CTRL"},
+        )
+        assert stop_res.status_code == 200
+        assert stop_res.json()["simulator_state"]["running"] is False
+        assert stop_res.json()["simulator_state"]["ticks_emitted"] >= 1
+
+        # Verify legacy /api/shipments/{id}/stress-test syncs v1 excursion_segments
+        st_res = client.post(
+            "/api/shipments/V1-SIM-CTRL/stress-test",
+            json={"scenario": "ice_pack_freeze"},
+        )
+        assert st_res.status_code == 200
+        dash = client.get("/api/v1/shipments/V1-SIM-CTRL/dashboard").json()
+        assert dash["life_expectancy_summary"]["freeze_locked"] is True
+        assert any(s["segment_type"] == "FREEZE_CRITICAL" for s in dash["highlighted_segments"])
+
+
+def test_v1_edge_cases_validation_409_and_prod_auth_guards(
+    isolated_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from main import app
+
+    with TestClient(app) as client:
+        # Invalid timestamp -> 422 (not 500)
+        bad_ts = client.post(
+            "/api/v1/telemetry/ingest",
+            json={
+                "shipment_id": "V1-EDGE-01",
+                "event_ts_utc": "not-a-timestamp",
+                "temp_core_c": 4.5,
+                "temp_air_c": 4.0,
+            },
+        )
+        assert bad_ts.status_code == 422
+
+        # XSS/bad shipment_id -> 422
+        bad_id = client.post(
+            "/api/v1/shipments",
+            json={"shipment_id": "<script>alert(1)</script>", "drug_id": "adalimumab"},
+        )
+        assert bad_id.status_code == 422
+
+        # Duplicate shipment creation -> 409 Conflict
+        c1 = client.post("/api/v1/shipments", json={"shipment_id": "V1-EDGE-01", "drug_id": "adalimumab"})
+        assert c1.status_code == 201
+        c2 = client.post("/api/v1/shipments", json={"shipment_id": "V1-EDGE-01", "drug_id": "adalimumab"})
+        assert c2.status_code == 409
+
+        # NaN in custom formulation -> 422
+        bad_form = client.post(
+            "/api/v1/drugs/formulations",
+            content='{"drug_id":"nan_test","display_name":"Nan Test","brand_ref":"Test","tor_max_c":NaN}',
+            headers={"Content-Type": "application/json"},
+        )
+        assert bad_form.status_code == 422
+
+        # Production auth & demo lock guards
+        monkeypatch.setenv("ENV", "production")
+        monkeypatch.setenv("DEVICE_API_KEY", "prod-dev-key-99")
+        monkeypatch.setenv("QA_API_KEY", "prod-qa-key-99")
+        monkeypatch.setenv("ALLOW_DEMO_ENDPOINTS", "false")
+        assert client.post(
+            "/api/v1/telemetry/ingest",
+            json={
+                "shipment_id": "V1-EDGE-01",
+                "event_ts_utc": datetime.now(timezone.utc).isoformat(),
+                "temp_core_c": 4.6,
+                "temp_air_c": 4.1,
+            },
+        ).status_code == 401
+        assert client.post("/api/v1/simulator/control", json={"action": "status"}).status_code == 403
+        assert client.get("/api/v1/public/verify/LOT-V1-EDGE-01").status_code == 200

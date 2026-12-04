@@ -12,22 +12,27 @@ import {
   verifyHashChainLinkage,
 } from '../lib/hashChain';
 import type {
+  AllDrugsEvaluationRow,
   AppMode,
   AuditHashEntry,
   CorridorId,
   CreateShipmentRequest,
+  DrugCatalogEntry,
   MapLayersResponse,
   NablSensorRecord,
   PreDispatchEvaluation,
   PreDispatchRequest,
   PresetCorridorId,
+  PublicVerifyResponse,
   QaDossier,
   QaSignOffRequest,
   ReplaySnapshotsData,
+  ShipmentDashboardV1,
   ShipmentDetail,
   ShipmentRescueNodesResponse,
   ShipmentStatus,
   ShipmentSummary,
+  SimulatorStateV1,
   StressScenarioId,
   UnitEconomicsResponse,
 } from './types';
@@ -908,5 +913,438 @@ export function getSensors(): Promise<NablSensorRecord[]> {
         nablValid: false,
       },
     ],
+  );
+}
+
+const DEFAULT_V1_DRUGS: DrugCatalogEntry[] = [
+  {
+    drug_id: 'trastuzumab',
+    display_name: 'Trastuzumab (Herceptin / Biosimilars)',
+    brand_ref: 'Herceptin (default strict) / Trazimera (biosimilar)',
+    nominal_min_c: 2.0,
+    nominal_max_c: 8.0,
+    hard_freeze_lockout_c: 0.0,
+    tor_policy: 'FORMULATION_DEPENDENT',
+    tor_max_c: 8.0,
+    ceiling_lockout_c: 8.0,
+    tor_budget_minutes: 0,
+    allow_re_refrigeration: false,
+    requires_formulation_check: true,
+    shake_sensitive: true,
+    light_sensitive: true,
+    agitation_shock_limit_g: 4.0,
+    agitation_rms_limit_g: 1.2,
+    max_tilt_deg: 45.0,
+    max_lux: 500,
+    label_reference_note: 'Default strict 2–8°C fail-closed until specific formulation verified.',
+    is_custom_formulation: false,
+  },
+  {
+    drug_id: 'adalimumab',
+    display_name: 'Adalimumab (Humira)',
+    brand_ref: 'Humira / Biosimilars',
+    nominal_min_c: 2.0,
+    nominal_max_c: 8.0,
+    hard_freeze_lockout_c: 0.0,
+    tor_policy: 'SINGLE_PERIOD_TOR',
+    tor_max_c: 25.0,
+    ceiling_lockout_c: 25.0,
+    tor_budget_minutes: 20160,
+    allow_re_refrigeration: false,
+    requires_formulation_check: false,
+    shake_sensitive: true,
+    light_sensitive: true,
+    agitation_shock_limit_g: 4.5,
+    agitation_rms_limit_g: 1.5,
+    max_tilt_deg: 45.0,
+    max_lux: 500,
+    label_reference_note: 'Up to 25°C for 14 days (single continuous period; cannot reset).',
+    is_custom_formulation: false,
+  },
+  {
+    drug_id: 'insulin_glargine',
+    display_name: 'Insulin Glargine (Lantus)',
+    brand_ref: 'Lantus',
+    nominal_min_c: 2.0,
+    nominal_max_c: 8.0,
+    hard_freeze_lockout_c: 0.0,
+    tor_policy: 'CONDITIONAL_TOR',
+    tor_max_c: 30.0,
+    ceiling_lockout_c: 37.0,
+    tor_budget_minutes: 40320,
+    allow_re_refrigeration: true,
+    requires_formulation_check: false,
+    shake_sensitive: false,
+    light_sensitive: true,
+    agitation_shock_limit_g: 6.0,
+    agitation_rms_limit_g: 2.5,
+    max_tilt_deg: 60.0,
+    max_lux: 500,
+    label_reference_note: 'Up to 30°C for 28 days under specified conditions; discard > 37°C.',
+    is_custom_formulation: false,
+  },
+  {
+    drug_id: 'bevacizumab',
+    display_name: 'Bevacizumab (Avastin)',
+    brand_ref: 'Avastin',
+    nominal_min_c: 2.0,
+    nominal_max_c: 8.0,
+    hard_freeze_lockout_c: 0.0,
+    tor_policy: 'STRICT_NO_RT_ASSUMPTION',
+    tor_max_c: 8.0,
+    ceiling_lockout_c: 8.0,
+    tor_budget_minutes: 0,
+    allow_re_refrigeration: false,
+    requires_formulation_check: false,
+    shake_sensitive: true,
+    light_sensitive: true,
+    agitation_shock_limit_g: 4.0,
+    agitation_rms_limit_g: 1.2,
+    max_tilt_deg: 45.0,
+    max_lux: 500,
+    label_reference_note: 'Strict 2–8°C; do not assume RT allowance for unopened vials.',
+    is_custom_formulation: false,
+  },
+  {
+    drug_id: 'rituximab',
+    display_name: 'Rituximab (Rituxan)',
+    brand_ref: 'Rituxan / Biosimilars',
+    nominal_min_c: 2.0,
+    nominal_max_c: 8.0,
+    hard_freeze_lockout_c: 0.0,
+    tor_policy: 'STRICT_2_TO_8_UNOPENED',
+    tor_max_c: 8.0,
+    ceiling_lockout_c: 8.0,
+    tor_budget_minutes: 0,
+    allow_re_refrigeration: false,
+    requires_formulation_check: false,
+    shake_sensitive: true,
+    light_sensitive: true,
+    agitation_shock_limit_g: 3.5,
+    agitation_rms_limit_g: 1.0,
+    max_tilt_deg: 45.0,
+    max_lux: 500,
+    label_reference_note: 'Maintain 2–8°C for unopened vials; severe agitation risk.',
+    is_custom_formulation: false,
+  },
+  {
+    drug_id: 'pegfilgrastim',
+    display_name: 'Pegfilgrastim (Neulasta)',
+    brand_ref: 'Neulasta',
+    nominal_min_c: 2.0,
+    nominal_max_c: 8.0,
+    hard_freeze_lockout_c: 0.0,
+    tor_policy: 'CUMULATIVE_TOR',
+    tor_max_c: 25.0,
+    ceiling_lockout_c: 25.0,
+    tor_budget_minutes: 2880,
+    allow_re_refrigeration: true,
+    requires_formulation_check: false,
+    shake_sensitive: true,
+    light_sensitive: true,
+    agitation_shock_limit_g: 4.0,
+    agitation_rms_limit_g: 1.2,
+    max_tilt_deg: 45.0,
+    max_lux: 500,
+    label_reference_note: 'Discard if > 48h at room temp or > 25°C. Do not shake.',
+    is_custom_formulation: false,
+  },
+];
+
+function buildFallbackDashboardV1(id: string): ShipmentDashboardV1 {
+  const detail = resolveReplayShipmentDetail(id);
+  const drug =
+    DEFAULT_V1_DRUGS.find((d) => d.drug_id === detail.summary.biologicId) ??
+    DEFAULT_V1_DRUGS[1];
+  const baseMs = Date.now() - detail.telemetrySeries.length * 60_000;
+  const telemetry_1m = detail.telemetrySeries.map((pt, idx) => {
+    const ts = new Date(baseMs + idx * 60_000).toISOString();
+    const prevCore = idx > 0 ? detail.telemetrySeries[idx - 1].glycolCoreC : pt.glycolCoreC;
+    const delta = Number((pt.glycolCoreC - prevCore).toFixed(3));
+    let anomaly_type = 'NONE';
+    if (pt.glycolCoreC <= 0) anomaly_type = 'FREEZE_CRITICAL';
+    else if (pt.glycolCoreC > drug.tor_max_c || (drug.tor_budget_minutes === 0 && pt.glycolCoreC > 8)) {
+      anomaly_type = 'CEILING_BREACH';
+    } else if (pt.glycolCoreC > 8 && drug.tor_budget_minutes > 0) {
+      anomaly_type = 'TOR_BURN_ACTIVE';
+    } else if (pt.evapAirC > 10 && pt.glycolCoreC <= 6.5) {
+      anomaly_type = 'BENIGN_DOOR_SPIKE';
+    }
+    return {
+      id: idx + 1,
+      timestamp: ts,
+      time_label: pt.timeLabel,
+      temp_core_c: pt.glycolCoreC,
+      temp_air_c: pt.evapAirC,
+      temp_rear_c: pt.rearDoorZoneC,
+      ambient_c: pt.roofSolAirC,
+      ct_amps: detail.antiTamper.compressorCurrentA,
+      door_open: pt.evapAirC > 10 && pt.glycolCoreC <= 6.5,
+      light_lux: 0,
+      peak_shock_g: 0.7,
+      vibration_rms_g: 0.25,
+      max_tilt_deg: 2,
+      delta_core_1m: delta,
+      delta_air_1m: 0,
+      rolling_slope_5m: delta,
+      z_score_15m: 0,
+      anomaly_type,
+      anomaly_reason: anomaly_type === 'NONE' ? 'Nominal' : anomaly_type,
+      tor_minutes_deducted: anomaly_type === 'TOR_BURN_ACTIVE' ? 1 : 0,
+      comm_link: '4G',
+      is_backfilled: false,
+      is_valid_reading: true,
+    };
+  });
+
+  return {
+    shipment: {
+      shipment_id: detail.summary.id,
+      lot_number: detail.summary.lotId,
+      carton_qr_code: `QR-${detail.summary.lotId}`,
+      origin_hub: detail.summary.origin,
+      destination_hub: detail.summary.destination,
+      corridor_id: detail.summary.corridorId,
+      packaging_tier: detail.summary.packagingTier,
+      status: detail.summary.status,
+      formulation_brand: drug.brand_ref,
+    },
+    drug,
+    life_expectancy_summary: {
+      tor_budget_minutes: drug.tor_budget_minutes,
+      tor_consumed_minutes: Math.round(detail.antiTamper.torConsumedPct * 10),
+      tor_remaining_minutes: Math.round((detail.antiTamper.torRemainingPct / 100) * drug.tor_budget_minutes),
+      pct_remaining: detail.antiTamper.torRemainingPct,
+      projected_exhaustion_minutes: drug.tor_budget_minutes,
+      tor_clock_started_utc: null,
+      projected_expiry_utc: null,
+      total_monitored_minutes: telemetry_1m.length,
+      nominal_compliance_pct: 92.0,
+      freeze_locked: detail.hardFreezeLockout,
+      ceiling_breached: detail.summary.status === 'LOCKED' && !detail.hardFreezeLockout,
+      agitation_locked: false,
+      usability_verdict: detail.hardFreezeLockout
+        ? 'QUARANTINE_HOLD_FREEZE_LOCKED'
+        : detail.summary.status === 'LOCKED'
+          ? 'QUARANTINE_HOLD_EXCURSION'
+          : detail.antiTamper.torConsumedPct > 0
+            ? 'TOR_BUDGET_ACTIVE'
+            : 'OPTIMAL_COLD_CHAIN',
+      life_expectancy_status: detail.hardFreezeLockout ? 'IRREVERSIBLE_FREEZE_LOCKOUT' : 'OPTIMAL_2_TO_8C',
+      policy_badge: drug.tor_policy,
+      warning_banner: detail.opsBanner?.detail ?? null,
+    },
+    telemetry_1m,
+    highlighted_segments: [],
+    mkt_vs_engine_comparator: {
+      usp_mkt_c: detail.uspMktC,
+      mkt_verdict: detail.uspMktPass ? 'PASS' : 'FAIL',
+      engine_verdict: detail.summary.status === 'LOCKED' ? 'QUARANTINE' : 'SAFE',
+      mkt_falsely_passes_freeze: detail.uspMktPass && detail.hardFreezeLockout,
+    },
+    chain_integrity: {
+      valid: true,
+      total_records: telemetry_1m.length,
+      verified_records: telemetry_1m.length,
+    },
+    simulator_state: {
+      running: false,
+      speed: '10x',
+      interval_seconds: 6,
+      target_shipment_id: detail.summary.id,
+      ticks_emitted: 0,
+      last_tick_utc: null,
+    },
+  };
+}
+
+export function addCustomDrugFormulation(
+  payload: Partial<DrugCatalogEntry> & {
+    drug_id: string;
+    display_name: string;
+    brand_ref: string;
+  },
+): Promise<{ formulation: DrugCatalogEntry }> {
+  return fetchJson<{ formulation: DrugCatalogEntry }>('/api/v1/drugs/formulations', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getV1ShipmentDashboard(id: string): Promise<ShipmentDashboardV1> {
+  return executeWithFallback(
+    () =>
+      fetchJson<ShipmentDashboardV1>(
+        `/api/v1/shipments/${encodeURIComponent(id)}/dashboard`,
+      ),
+    () => buildFallbackDashboardV1(id),
+  );
+}
+
+export function evaluateAllDrugs(
+  id: string,
+): Promise<{ shipment_id: string; comparisons: AllDrugsEvaluationRow[] }> {
+  return executeWithFallback(
+    () =>
+      fetchJson<{ shipment_id: string; comparisons: AllDrugsEvaluationRow[] }>(
+        `/api/v1/shipments/${encodeURIComponent(id)}/evaluate-all-drugs`,
+      ),
+    () => ({
+      shipment_id: id,
+      comparisons: DEFAULT_V1_DRUGS.map((d) => ({
+        drug_id: d.drug_id,
+        display_name: d.display_name,
+        brand_ref: d.brand_ref,
+        tor_policy: d.tor_policy,
+        tor_max_c: d.tor_max_c,
+        tor_budget_minutes: d.tor_budget_minutes,
+        tor_consumed_minutes: 0,
+        tor_remaining_minutes: d.tor_budget_minutes,
+        pct_remaining: 100,
+        freeze_locked: false,
+        ceiling_breached: false,
+        agitation_locked: false,
+        usability_verdict: 'OPTIMAL_COLD_CHAIN',
+        life_expectancy_status: 'OPTIMAL_2_TO_8C',
+        engine_verdict: 'SAFE',
+        warning_banner: null,
+        segment_count: 0,
+      })),
+    }),
+  );
+}
+
+export function controlSimulator(payload: {
+  action: 'start' | 'stop' | 'status';
+  speed?: '1x' | '10x' | '60x';
+  shipment_id?: string;
+}): Promise<{ simulator_state: SimulatorStateV1 }> {
+  return executeWithFallback(
+    () =>
+      fetchJson<{ simulator_state: SimulatorStateV1 }>('/api/v1/simulator/control', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    () => ({
+      simulator_state: {
+        running: payload.action === 'start',
+        speed: payload.speed ?? '10x',
+        interval_seconds: payload.speed === '1x' ? 60 : payload.speed === '60x' ? 1 : 6,
+        target_shipment_id: payload.shipment_id ?? 'SHIP-ADA-TOR-001',
+        ticks_emitted: 0,
+        last_tick_utc: null,
+      },
+    }),
+  );
+}
+
+export function injectSimulatorScenario(
+  scenario: string,
+  shipmentId: string,
+): Promise<Record<string, unknown>> {
+  return fetchJson<Record<string, unknown>>(
+    `/api/v1/simulator/inject/${encodeURIComponent(scenario)}?shipment_id=${encodeURIComponent(shipmentId)}`,
+    { method: 'POST' },
+  );
+}
+
+export function verifyPublicBatch(
+  lotOrShipmentId: string,
+): Promise<PublicVerifyResponse> {
+  return executeWithFallback(
+    () =>
+      fetchJson<PublicVerifyResponse>(
+        `/api/v1/public/verify/${encodeURIComponent(lotOrShipmentId.trim())}`,
+      ),
+    () => {
+      const q = lotOrShipmentId.trim().toUpperCase();
+      if (q === 'LOT-ADA-TOR-OK') {
+        return {
+          found: true,
+          query: q,
+          verdict: 'TOR_ACTIVE_QA_CLEARED',
+          verdict_label: 'TOR ACTIVE — WITHIN LABELED STABILITY ENVELOPE',
+          drug_name: 'Adalimumab (Humira)',
+          lot_number: q,
+          leg_count: 1,
+          legs: [
+            {
+              shipment_id: 'SHIP-ADA-TOR-001',
+              lot_number: q,
+              drug_id: 'adalimumab',
+              drug_name: 'Adalimumab (Humira)',
+              corridor: 'Kolkata CFA → Cuttack AHPGIC (NH-16)',
+              packaging_tier: 'VIP_PCM',
+              usability_verdict: 'TOR_BUDGET_ACTIVE',
+              tor_remaining_pct: 99.9,
+              tor_consumed_minutes: 15,
+              freeze_locked: false,
+              agitation_locked: false,
+              chain_verified: true,
+              verified_records: 40,
+              qa_decision: 'APPROVED',
+              last_checked_utc: new Date().toISOString(),
+            },
+          ],
+          checks: {
+            thermal_tor: { status: 'WARN', detail: '15m TOR consumed of 14d budget' },
+            freeze_lock: { status: 'PASS', detail: 'Zero freeze excursions (>= 0°C)' },
+            road_bump_imu: { status: 'PASS', detail: 'No agitation/tilt breach' },
+            sha256_chain: { status: 'PASS', detail: 'ALCOA+ SHA-256 unbroken across 40 logs' },
+          },
+        };
+      }
+      if (q === 'LOT-INS-FREEZE-02' || q === 'LOT-BEV-BREACH-01') {
+        return {
+          found: true,
+          query: q,
+          verdict: 'QUARANTINED_DO_NOT_DISPENSE',
+          verdict_label: 'QUARANTINED — DO NOT DISPENSE',
+          drug_name: q.includes('INS') ? 'Insulin Glargine (Lantus)' : 'Bevacizumab (Avastin)',
+          lot_number: q,
+          leg_count: 1,
+          legs: [
+            {
+              shipment_id: q.includes('INS') ? 'SHIP-INS-FREEZE-003' : 'SHIP-BEV-STRICT-002',
+              lot_number: q,
+              drug_id: q.includes('INS') ? 'insulin_glargine' : 'bevacizumab',
+              drug_name: q.includes('INS') ? 'Insulin Glargine (Lantus)' : 'Bevacizumab (Avastin)',
+              corridor: 'Kolkata CFA → Cuttack AHPGIC (NH-16)',
+              packaging_tier: 'EPS_GEL',
+              usability_verdict: q.includes('INS')
+                ? 'QUARANTINE_HOLD_FREEZE_LOCKED'
+                : 'QUARANTINE_HOLD_EXCURSION',
+              tor_remaining_pct: 0,
+              tor_consumed_minutes: 15,
+              freeze_locked: q.includes('INS'),
+              agitation_locked: false,
+              chain_verified: true,
+              verified_records: 40,
+              qa_decision: null,
+              last_checked_utc: new Date().toISOString(),
+            },
+          ],
+          checks: {
+            thermal_tor: { status: q.includes('INS') ? 'PASS' : 'FAIL', detail: q.includes('INS') ? 'Freeze event' : 'Strict ceiling breached' },
+            freeze_lock: { status: q.includes('INS') ? 'FAIL' : 'PASS', detail: q.includes('INS') ? 'Hard freeze (-2.5°C) locked' : 'Zero freeze excursions' },
+            road_bump_imu: { status: 'PASS', detail: 'No agitation/tilt breach' },
+            sha256_chain: { status: 'PASS', detail: 'ALCOA+ SHA-256 unbroken across 40 logs' },
+          },
+        };
+      }
+      return {
+        found: false,
+        query: lotOrShipmentId,
+        verdict: 'NOT_TRACKED',
+        verdict_label: 'NOT TRACKED — No TX-BPH-02 ALCOA+ telemetry record found',
+        legs: [],
+        checks: {
+          thermal_tor: { status: 'UNKNOWN', detail: 'No telemetry logs' },
+          freeze_lock: { status: 'UNKNOWN', detail: 'No telemetry logs' },
+          road_bump_imu: { status: 'UNKNOWN', detail: 'No telemetry logs' },
+          sha256_chain: { status: 'UNKNOWN', detail: 'No hash chain' },
+        },
+      };
+    },
   );
 }

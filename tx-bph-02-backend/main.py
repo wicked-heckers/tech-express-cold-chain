@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import secrets
 import time
 import uuid
@@ -14,14 +15,17 @@ from pathlib import Path
 from typing import Any, Literal
 
 import httpx
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, text
 
 from aci_margin import MondrianACI
 from api_frontend import router as frontend_api_router
+from api_v1 import router as v1_router, seed_v1_demo_shipments, v1_simulator_loop
 from config import get_settings
 from database import (
     acquire_batch_lock,
@@ -53,7 +57,6 @@ from redis_store import RedisStore, WS_CHANNEL
 from rule_engine import (
     build_multilingual_alert,
     compute_time_weighted_mkt,
-    compute_usp_mkt,
     evaluate_batch_state,
     get_molecule_profile,
 )
@@ -201,6 +204,7 @@ async def lifespan(_app: FastAPI):
     _main_loop = asyncio.get_running_loop()
     validate_production_config(get_settings())
     init_db()
+    seed_v1_demo_shipments()
     ml_predictor.load_and_verify()
     redis_store.connect_sync()
     redis_store.load_aci_state(aci_engine)
@@ -208,6 +212,7 @@ async def lifespan(_app: FastAPI):
         asyncio.create_task(_redis_ws_listener()),
         asyncio.create_task(watchdog_loop(interval_sec=60.0, silence_threshold_min=15.0)),
         asyncio.create_task(mqtt_listener_loop()),
+        asyncio.create_task(v1_simulator_loop()),
     ]
     try:
         yield
@@ -235,6 +240,26 @@ app.add_middleware(
 )
 
 
+def _sanitize_validation_obj(obj: Any) -> Any:
+    if isinstance(obj, float) and not math.isfinite(obj):
+        return str(obj)
+    if isinstance(obj, dict):
+        return {k: _sanitize_validation_obj(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_validation_obj(v) for v in obj]
+    return obj
+
+
+@app.exception_handler(RequestValidationError)
+async def _safe_validation_exception_handler(
+    _request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content={"detail": jsonable_encoder(_sanitize_validation_obj(exc.errors()))},
+    )
+
+
 def _keys_match(provided: str | None, expected: str) -> bool:
     """Constant-time comparison for API keys."""
     return bool(provided) and bool(expected) and secrets.compare_digest(provided, expected)
@@ -255,6 +280,7 @@ def verify_qa_key(x_qa_key: str | None = Header(default=None)) -> None:
 
 
 app.include_router(frontend_api_router, dependencies=[Depends(verify_qa_key)])
+app.include_router(v1_router)
 
 
 class TelemetryPacket(BaseModel):
@@ -1736,6 +1762,25 @@ def sign_audit_dossier(batch_id: str, req: QPSignoffRequest) -> dict[str, Any]:
 @app.websocket("/ws/live")
 async def websocket_live(websocket: WebSocket) -> None:
     """Push real-time batch_status, telemetry, and multilingual alerts to UI."""
+    cur = get_settings()
+    if cur.env.lower() == "production":
+        token = websocket.headers.get("x-qa-key") or websocket.query_params.get("token")
+        if not _keys_match(token, cur.qa_api_key):
+            await websocket.close(code=1008)
+            return
+    await ws_manager.connect(websocket)
+    try:
+        while True:
+            _ = await websocket.receive_text()
+    except (WebSocketDisconnect, Exception):
+        pass
+    finally:
+        ws_manager.disconnect(websocket)
+
+
+@app.websocket("/ws/telemetry/{shipment_id}")
+async def websocket_telemetry_shipment(websocket: WebSocket, shipment_id: str) -> None:
+    """Push real-time 1-minute telemetry ticks and spike alerts for a shipment."""
     cur = get_settings()
     if cur.env.lower() == "production":
         token = websocket.headers.get("x-qa-key") or websocket.query_params.get("token")

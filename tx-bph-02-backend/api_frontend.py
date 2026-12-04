@@ -243,6 +243,8 @@ def _is_freeze_locked_batch(
     last_row: dict[str, Any] | None = None,
     alerts: list[dict[str, Any]] | None = None,
 ) -> bool:
+    if bool(bs.get("freeze_locked")):
+        return True
     if bs.get("release_lane") != "QUARANTINE_LOCKOUT":
         return False
     profile = get_molecule_profile(bs["drug_name"])
@@ -274,7 +276,12 @@ def _format_summary(
         if corridor_id == "CUSTOM"
         else corridor_meta["label"]
     )
-    status_map = {"SAFE": "SAFE", "WARNING": "WARNING", "QUARANTINED": "LOCKED"}
+    status_map = {
+        "SAFE": "SAFE",
+        "WARNING": "WARNING",
+        "QUARANTINED": "LOCKED",
+        "LOCKED": "LOCKED",
+    }
     is_frozen = (
         freeze_locked
         if freeze_locked is not None
@@ -1100,8 +1107,17 @@ def run_stress_test_api(shipment_id: str, req: StressTestIn) -> dict[str, Any]:
         solar_w_m2=sol,
     )
     _process_packet_sync(pkt, dt_min=0.05)
+    from api_v1 import _resolve_drug_for_batch
+    from database import get_batch_telemetry_rows, replace_excursion_segments
+    from drug_life_engine import evaluate_drug_timeline
+
     with get_session() as session:
         set_batch_scenario(session, shipment_id, canonical)
+        all_rows = get_batch_telemetry_rows(session, shipment_id)
+        if all_rows:
+            drug = _resolve_drug_for_batch(session, shipment_id, drug_name)
+            eval_res = evaluate_drug_timeline(all_rows, drug)
+            replace_excursion_segments(session, shipment_id, eval_res["highlighted_segments"])
         detail = _build_detail(session, shipment_id)
     publish_ws_sync({"type": "fleet_update", "batch_id": shipment_id, "event": f"stress_test:{canonical}"})
     return detail

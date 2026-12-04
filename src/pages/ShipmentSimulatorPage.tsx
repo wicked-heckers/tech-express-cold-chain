@@ -15,9 +15,18 @@ import {
   Zap,
 } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { getShipmentRescueNodes } from '../api/client';
+import {
+  addCustomDrugFormulation,
+  controlSimulator,
+  evaluateAllDrugs,
+  getShipmentRescueNodes,
+  getV1ShipmentDashboard,
+  injectSimulatorScenario,
+} from '../api/client';
 import type {
+  AllDrugsEvaluationRow,
   DriverDiversionAlert,
+  ShipmentDashboardV1,
   ShipmentDetail,
   ShipmentRescueNodesResponse,
   ShipmentStatus,
@@ -25,6 +34,9 @@ import type {
 } from '../api/types';
 import { AciCoverageChart } from '../components/charts/AciCoverageChart';
 import { ThreeZoneTempChart } from '../components/charts/ThreeZoneTempChart';
+import { AllDrugsComparator } from '../components/telemetry/AllDrugsComparator';
+import { DrugLifeExpectancyStrip } from '../components/telemetry/DrugLifeExpectancyStrip';
+import { SpikeTimelineDrawer } from '../components/telemetry/SpikeTimelineDrawer';
 import { useAppState } from '../context/AppStateContext';
 import { resolveBiologicProfileSafe } from '../data/biologics';
 import { cn } from '../lib/cn';
@@ -201,6 +213,10 @@ export function ShipmentSimulatorPage() {
   const langTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [rescueNodes, setRescueNodes] =
     useState<ShipmentRescueNodesResponse | null>(null);
+  const [v1Dashboard, setV1Dashboard] = useState<ShipmentDashboardV1 | null>(null);
+  const [allDrugsEval, setAllDrugsEval] = useState<AllDrugsEvaluationRow[]>([]);
+  const [selectedSegmentIndex, setSelectedSegmentIndex] = useState<number | null>(null);
+  const [isInjectingV1, setIsInjectingV1] = useState<boolean>(false);
 
   const handleLangTabKeyDown = (
     event: KeyboardEvent<HTMLButtonElement>,
@@ -232,6 +248,7 @@ export function ShipmentSimulatorPage() {
   };
 
   useEffect(() => {
+    setSelectedSegmentIndex(null);
     let cancelled = false;
     setLoadError(null);
 
@@ -279,6 +296,93 @@ export function ShipmentSimulatorPage() {
     detail?.summary.coordinates[0],
     detail?.summary.coordinates[1],
   ]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([
+      getV1ShipmentDashboard(shipmentId),
+      evaluateAllDrugs(shipmentId),
+    ])
+      .then(([dash, comp]) => {
+        if (!cancelled) {
+          setV1Dashboard(dash);
+          setAllDrugsEval(comp.comparisons);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    shipmentId,
+    mode,
+    detail?.telemetrySeries.length,
+    detail?.antiTamper.offlineFlashTotal,
+    detail?.activeScenario,
+  ]);
+
+  async function refreshV1Studio() {
+    const [dash, comp] = await Promise.all([
+      getV1ShipmentDashboard(shipmentId),
+      evaluateAllDrugs(shipmentId),
+    ]);
+    setV1Dashboard(dash);
+    setAllDrugsEval(comp.comparisons);
+  }
+
+  async function handleToggleSimulator(
+    action: 'start' | 'stop',
+    speed: '1x' | '10x' | '60x',
+  ) {
+    const res = await controlSimulator({ action, speed, shipment_id: shipmentId });
+    setV1Dashboard((prev) =>
+      prev ? { ...prev, simulator_state: res.simulator_state } : prev,
+    );
+    showToast(
+      action === 'start'
+        ? `1-Min Hardware Emitter started at ${speed} (${res.simulator_state.interval_seconds}s/tick)`
+        : '1-Min Hardware Emitter paused',
+      action === 'start' ? 'emerald' : 'amber',
+    );
+  }
+
+  async function handleInjectV1Scenario(scenario: string) {
+    if (isInjectingV1) {
+      return;
+    }
+    setIsInjectingV1(true);
+    try {
+      await injectSimulatorScenario(scenario, shipmentId);
+      await Promise.all([loadShipmentDetail(shipmentId), refreshV1Studio()]);
+      showToast(`Injected 1-minute scenario '${scenario}'`, 'amber');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : `Scenario '${scenario}' failed`,
+        'crimson',
+      );
+    } finally {
+      setIsInjectingV1(false);
+    }
+  }
+
+  async function handleAddCustomFormulation(payload: {
+    drug_id: string;
+    display_name: string;
+    brand_ref: string;
+    tor_max_c: number;
+    tor_budget_minutes: number;
+  }) {
+    try {
+      await addCustomDrugFormulation(payload);
+      await refreshV1Studio();
+      showToast(`Added formulation '${payload.display_name}' to catalog`, 'emerald');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to save formulation',
+        'crimson',
+      );
+    }
+  }
 
   async function handleStressTest(scenario: StressScenarioId) {
     if (isStressRunning) {
@@ -362,6 +466,23 @@ export function ShipmentSimulatorPage() {
   const isRescueUrgent =
     detail.activeScenario === 'compressor_kill' ||
     detail.opsBanner?.severity === 'crimson';
+
+  const enrichedTelemetrySeries = detail.telemetrySeries.map((pt, idx) => {
+    const match =
+      v1Dashboard?.telemetry_1m.find((t) => t.time_label === pt.timeLabel) ??
+      v1Dashboard?.telemetry_1m[idx];
+    return match
+      ? {
+          ...pt,
+          deltaCore1m: match.delta_core_1m,
+          rollingSlope5m: match.rolling_slope_5m,
+          ctAmps: match.ct_amps,
+          peakShockG: match.peak_shock_g,
+          anomalyType: match.anomaly_type,
+          commLink: match.comm_link,
+        }
+      : pt;
+  });
 
   return (
     <div className="space-y-4">
@@ -487,13 +608,32 @@ export function ShipmentSimulatorPage() {
         </section>
       )}
 
+      {/* 3b. Drug Life-Expectancy & Stability Hero Strip */}
+      {v1Dashboard && (
+        <DrugLifeExpectancyStrip
+          drug={v1Dashboard.drug}
+          summary={v1Dashboard.life_expectancy_summary}
+          formulationBrand={v1Dashboard.shipment.formulation_brand}
+        />
+      )}
+
       {/* 4. Main Chart (ThreeZoneTempChart) + "Why MKT Lies" Split Card */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        <div className="xl:col-span-8">
+        <div className="space-y-4 xl:col-span-8">
           <ThreeZoneTempChart
-            series={detail.telemetrySeries}
+            series={enrichedTelemetrySeries}
             hardFreezeLockout={detail.hardFreezeLockout}
+            highlightedSegments={v1Dashboard?.highlighted_segments ?? []}
+            selectedSegmentIndex={selectedSegmentIndex}
+            torMaxTempC={v1Dashboard?.drug.tor_max_c}
           />
+          {v1Dashboard && (
+            <SpikeTimelineDrawer
+              segments={v1Dashboard.highlighted_segments}
+              selectedSegmentIndex={selectedSegmentIndex}
+              onSelectSegment={setSelectedSegmentIndex}
+            />
+          )}
         </div>
 
         <aside
@@ -779,6 +919,19 @@ export function ShipmentSimulatorPage() {
           </p>
         </article>
       </section>
+
+      {/* 5b. Cross-Drug 6-Biologic Counterfactual Comparator & 1-Min Simulator */}
+      {v1Dashboard && allDrugsEval.length > 0 && (
+        <AllDrugsComparator
+          comparisons={allDrugsEval}
+          activeDrugId={v1Dashboard.drug.drug_id}
+          simulatorState={v1Dashboard.simulator_state}
+          onToggleSimulator={handleToggleSimulator}
+          onInjectV1Scenario={handleInjectV1Scenario}
+          onAddCustomFormulation={handleAddCustomFormulation}
+          isInjecting={isInjectingV1}
+        />
+      )}
 
       {/* 6. Bottom Split — Rescue & Uncertainty Drawer */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
