@@ -2080,3 +2080,112 @@ def test_ai_ml_cqr_node2_adapter_and_bench_demo_mode(isolated_db: str) -> None:
         assert mode_res.status_code == 200
         assert mode_res.json()["bench_demo_mode"] is False
         client.post("/api/demo/mode", json={"bench_demo_mode": True})
+
+
+def test_custom_origin_destination_live_weather_and_global_ml(
+    isolated_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+    import weather_service
+    from main import app
+
+    weather_service.clear_weather_cache()
+    weather_service._geocode_cache.clear()
+    seen_urls: list[str] = []
+
+    class FakeResp:
+        def __init__(self, payload: dict) -> None:
+            self._payload = payload
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return self._payload
+
+    class MockGlobalAsyncClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url: str):
+            seen_urls.append(url)
+            if "geocoding-api.open-meteo.com" in url:
+                if "Manchester" in url:
+                    return FakeResp({"results": [{"name": "Manchester", "country": "United Kingdom", "latitude": 53.4808, "longitude": -2.2426}]})
+                if "London" in url:
+                    return FakeResp({"results": [{"name": "London", "country": "United Kingdom", "latitude": 51.5072, "longitude": -0.1276}]})
+                if "Mumbai" in url:
+                    return FakeResp({"results": [{"name": "Mumbai", "country": "India", "latitude": 19.0760, "longitude": 72.8777}]})
+                if "Pune" in url:
+                    return FakeResp({"results": [{"name": "Pune", "country": "India", "latitude": 18.5204, "longitude": 73.8567}]})
+                return FakeResp({"results": []})
+            if "open-meteo.com" in url:
+                # Cool UK weather vs hot Indian weather based on latitude
+                is_uk = "latitude=51." in url or "latitude=53." in url
+                temp = 16.5 if is_uk else 39.5
+                hum = 82.0 if is_uk else 64.0
+                return FakeResp(
+                    {
+                        "current": {
+                            "temperature_2m": temp,
+                            "shortwave_radiation": 450.0,
+                            "relative_humidity_2m": hum,
+                        },
+                        "hourly": {
+                            "time": [f"2026-04-22T{h:02d}:00" for h in range(24)],
+                            "temperature_2m": [temp] * 24,
+                            "shortwave_radiation": [450.0] * 24,
+                            "relative_humidity_2m": [hum] * 24,
+                        },
+                    }
+                )
+            if "router.project-osrm.org" in url:
+                return FakeResp({"routes": [{"duration": 12600.0, "distance": 150000.0}]})
+            raise httpx.ConnectError("unexpected URL")
+
+    monkeypatch.setattr("main.httpx.AsyncClient", MockGlobalAsyncClient)
+
+    with TestClient(app) as client:
+        # 1. GET /pre-dispatch with arbitrary international origin/destination
+        uk_gate = client.get(
+            "/pre-dispatch?origin=London&destination=Manchester&drug=Trastuzumab&packaging=VIP_PCM"
+        )
+        assert uk_gate.status_code == 200
+        uk_json = uk_gate.json()
+        assert "London" in uk_json["origin"]
+        assert "Manchester" in uk_json["destination"]
+        assert uk_json["weather_source"] == "open_meteo_live"
+        assert uk_json["routing_source"] == "osrm_live"
+        assert uk_json["peak_ambient_c"] == 16.5
+        assert uk_json["dispatch_allowed"] is True
+
+        # 2. POST /api/pre-dispatch/evaluate with CUSTOM origin/destination (Mumbai -> Pune)
+        in_eval = client.post(
+            "/api/pre-dispatch/evaluate",
+            json={
+                "biologicId": "trastuzumab",
+                "corridorId": "CUSTOM",
+                "originName": "Mumbai",
+                "destinationName": "Pune",
+                "packagingTier": "vip_pcm_5c",
+                "departureWindow": "daytime",
+                "nablValid": True,
+            },
+        )
+        assert in_eval.status_code == 200
+        in_json = in_eval.json()
+        assert "Mumbai" in in_json["origin"]
+        assert "Pune" in in_json["destination"]
+        assert in_json["weatherSource"] == "open_meteo_live"
+        assert in_json["routingSource"] == "osrm_live"
+        assert in_json["weather"]["peakAmbientC"] == 39.5
+        assert in_json["weather"]["peakHumidityPct"] == 64.0
+        assert len(in_json["conformalIntervalC"]) == 2
+        assert any("latitude=19.076" in u for u in seen_urls)
+        assert any("latitude=53.4808" in u for u in seen_urls)

@@ -15,27 +15,27 @@ MODEL_PATH = BASE_DIR / "models" / "residual_lgbm_v1.joblib"
 HASH_PATH = BASE_DIR / "models" / "residual_lgbm_v1.sha256"
 
 
-def generate_nh16_shadow_pilot_data(n_samples: int = 500, seed: int = 42) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def generate_nh16_shadow_pilot_data(n_samples: int = 1500, seed: int = 42) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
-    Generate synthetic 90-day NH-16 (Kolkata -> Balasore -> Cuttack -> Bhubaneswar)
-    shadow-pilot telemetry & corridor delay / insulation aging targets.
+    Generate synthetic global + NH-16 corridor telemetry & delay / insulation aging targets
+    covering diverse latitudes, longitudes, and ambient climates (-5C to 50C).
     Features:
       [t_amb_c, solar_w_m2, hour_of_day, lat, lon, fan_amps, door_open, packaging_code]
     """
     rng = np.random.default_rng(seed)
 
-    t_amb = rng.uniform(26.0, 46.5, size=n_samples)
-    solar = np.clip(rng.normal(520.0, 280.0, size=n_samples), 0.0, 950.0)
+    t_amb = rng.uniform(-5.0, 50.0, size=n_samples)
+    solar = np.clip(rng.normal(520.0, 280.0, size=n_samples), 0.0, 1000.0)
     hour = rng.integers(0, 24, size=n_samples).astype(float)
-    lat = rng.uniform(20.25, 22.57, size=n_samples)
-    lon = rng.uniform(85.80, 88.36, size=n_samples)
+    lat = rng.uniform(-55.0, 65.0, size=n_samples)
+    lon = rng.uniform(-130.0, 150.0, size=n_samples)
     fan_amps = rng.choice([0.0, 1.1, 1.25], size=n_samples, p=[0.2, 0.5, 0.3])
     door_open = rng.choice([0.0, 1.0], size=n_samples, p=[0.88, 0.12])
     packaging_code = rng.choice([0.0, 1.0, 2.0], size=n_samples, p=[0.3, 0.3, 0.4])  # 0=EPS_GEL,1=VIP_PCM,2=ACTIVE
 
     X = np.column_stack([t_amb, solar, hour, lat, lon, fan_amps, door_open, packaging_code])
 
-    # Corridor delay (hours): NH-16 toll/bridge congestion peaks daytime + heatwave slowdown
+    # Corridor delay (hours): daytime congestion + heatwave slowdown (invariant to specific lat/lon)
     daytime_congestion = np.where((hour >= 9) & (hour <= 20), 1.4, 0.35)
     heat_stress_delay = np.maximum(0.0, (t_amb - 36.0) * 0.18)
     door_delay = door_open * 0.45
@@ -58,7 +58,7 @@ def generate_cqr_arrival_residual_data(
     n_samples: int = 2000, seed: int = 42
 ) -> tuple[np.ndarray, np.ndarray]:
     """
-    Generate physics-perturbed Odisha freight trips for LightGBM P10/P50/P90
+    Generate physics-perturbed global freight trips for LightGBM P10/P50/P90
     quantile regression & Split Conformal Quantile Regression (CQR).
     Features:
       [t_amb_c, humidity_pct, duration_hours, idling_factor, packaging_code]
@@ -67,8 +67,8 @@ def generate_cqr_arrival_residual_data(
     """
     rng = np.random.default_rng(seed)
 
-    t_amb = rng.uniform(25.0, 48.0, size=n_samples)
-    humidity = rng.uniform(30.0, 95.0, size=n_samples)
+    t_amb = rng.uniform(-5.0, 50.0, size=n_samples)
+    humidity = rng.uniform(20.0, 98.0, size=n_samples)
     duration = rng.uniform(1.0, 12.0, size=n_samples)
     idling = rng.uniform(0.0, 1.0, size=n_samples)
     pkg_code = rng.choice([0.0, 1.0, 2.0], size=n_samples, p=[0.4, 0.35, 0.25])
@@ -95,7 +95,7 @@ def generate_cqr_arrival_residual_data(
 def train_and_freeze() -> str:
     """Train LightGBM models offline, calibrate Split CQR, freeze to joblib, and write SHA-256 manifest."""
     MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
-    X, y_delay, y_aging = generate_nh16_shadow_pilot_data(n_samples=600, seed=42)
+    X, y_delay, y_aging = generate_nh16_shadow_pilot_data(n_samples=1500, seed=42)
 
     delay_model = lgb.LGBMRegressor(
         n_estimators=60,

@@ -1150,7 +1150,17 @@ async def _fetch_route_eta(
         except Exception:
             pass
 
-    return 10.5, 440.0, "nh16_static_baseline"
+    if (
+        abs(origin_lat - 22.5726) < 1e-4
+        and abs(origin_lon - 88.3639) < 1e-4
+        and abs(dest_lat - 20.4625) < 1e-4
+        and abs(dest_lon - 85.8830) < 1e-4
+    ):
+        return 10.5, 440.0, "nh16_static_baseline"
+
+    road_km = round(haversine_km(origin_lat, origin_lon, dest_lat, dest_lon) * 1.25, 1)
+    dur_h = round(max(0.5, road_km / 52.0), 2)
+    return dur_h, road_km, "haversine_road_fallback"
 
 
 @app.get("/pre-dispatch", dependencies=[Depends(verify_qa_key)])
@@ -1159,26 +1169,56 @@ async def pre_dispatch_gate(
     drug: str = Query("Trastuzumab", max_length=64),
     packaging: str = Query("EPS_GEL"),
     heatwave_demo: bool = Query(False),
+    origin: str | None = Query(None, max_length=128),
+    destination: str | None = Query(None, max_length=128),
     origin_lat: float = Query(22.5726, ge=-90.0, le=90.0),
     origin_lon: float = Query(88.3639, ge=-180.0, le=180.0),
     dest_lat: float = Query(20.4625, ge=-90.0, le=90.0),
     dest_lon: float = Query(85.8830, ge=-180.0, le=180.0),
 ) -> dict[str, Any]:
-    """Pre-dispatch thermal, OSRM/Mapbox routing & conformal gating along NH-16."""
+    """Pre-dispatch thermal, OSRM/Mapbox routing & conformal gating for any origin/destination."""
     if packaging not in VALID_PACKAGING_TIERS:
         raise HTTPException(
             status_code=400,
             detail=f"Invalid packaging '{packaging}'. Must be one of {sorted(VALID_PACKAGING_TIERS)}.",
         )
 
-    (weather_data, weather_source), (base_transit_h, distance_km, routing_source) = await asyncio.gather(
+    origin_label = origin or "Kolkata"
+    dest_label = destination or "Cuttack"
+    replay = get_replay_mode()
+    if origin:
+        try:
+            origin_lat, origin_lon, origin_label = await weather_service.geocode_location_async(
+                origin, async_client_cls=httpx.AsyncClient, replay_mode=replay
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if destination:
+        try:
+            dest_lat, dest_lon, dest_label = await weather_service.geocode_location_async(
+                destination, async_client_cls=httpx.AsyncClient, replay_mode=replay
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    (orig_weather, _), (weather_data, weather_source), (base_transit_h, distance_km, routing_source) = await asyncio.gather(
+        _fetch_nh16_weather(origin_lat, origin_lon),
         _fetch_nh16_weather(dest_lat, dest_lon),
         _fetch_route_eta(origin_lat, origin_lon, dest_lat, dest_lon),
     )
 
     hourly = weather_data.get("hourly") or {}
-    temps = [float(v) for v in (hourly.get("temperature_2m") or [])[:24] if v is not None]
-    solars = [float(v) for v in (hourly.get("shortwave_radiation") or [])[:24] if v is not None]
+    orig_hourly = orig_weather.get("hourly") or {}
+    temps = [
+        float(v)
+        for v in ((hourly.get("temperature_2m") or [])[:24] + (orig_hourly.get("temperature_2m") or [])[:24])
+        if v is not None
+    ]
+    solars = [
+        float(v)
+        for v in ((hourly.get("shortwave_radiation") or [])[:24] + (orig_hourly.get("shortwave_radiation") or [])[:24])
+        if v is not None
+    ]
 
     peak_amb_c = 46.0 if heatwave_demo else (max(temps) if temps else 42.0)
     peak_solar = max(solars) if solars else 900.0
@@ -1244,6 +1284,10 @@ async def pre_dispatch_gate(
 
     return {
         "corridor": corridor,
+        "origin": origin_label,
+        "destination": dest_label,
+        "origin_coords": [origin_lat, origin_lon],
+        "dest_coords": [dest_lat, dest_lon],
         "drug": profile.name,
         "packaging_requested": packaging,
         "recommended_packaging": recommended_packaging,

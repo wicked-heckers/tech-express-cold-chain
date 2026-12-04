@@ -112,10 +112,74 @@ def _open_meteo_url(lat: float, lon: float) -> str:
     return (
         f"{cur.open_meteo_base_url}"
         f"?latitude={lat}&longitude={lon}"
-        "&current=temperature_2m,shortwave_radiation,precipitation,wind_gusts_10m"
-        "&hourly=temperature_2m,shortwave_radiation,precipitation,wind_gusts_10m"
-        "&forecast_days=3&wind_speed_unit=kmh&timezone=Asia%2FKolkata"
+        "&current=temperature_2m,shortwave_radiation,precipitation,wind_gusts_10m,relative_humidity_2m"
+        "&hourly=temperature_2m,shortwave_radiation,precipitation,wind_gusts_10m,relative_humidity_2m"
+        "&forecast_days=3&wind_speed_unit=kmh&timezone=auto"
     )
+
+
+_CITY_COORDS_FALLBACK: dict[str, tuple[float, float]] = {
+    "kolkata": (22.5726, 88.3639),
+    "bhubaneswar": (20.2961, 85.8245),
+    "cuttack": (20.4625, 85.8830),
+    "berhampur": (19.3150, 84.7941),
+    "patna": (25.5941, 85.1376),
+    "dhanbad": (23.7957, 86.4304),
+    "siliguri": (26.7271, 88.3953),
+    "guwahati": (26.1445, 91.7362),
+    "delhi": (28.6139, 77.2090),
+    "new delhi": (28.6139, 77.2090),
+    "mumbai": (19.0760, 72.8777),
+    "pune": (18.5204, 73.8567),
+    "bengaluru": (12.9716, 77.5946),
+    "bangalore": (12.9716, 77.5946),
+    "chennai": (13.0827, 80.2707),
+    "hyderabad": (17.3850, 78.4867),
+    "ahmedabad": (23.0225, 72.5714),
+    "jaipur": (26.9124, 75.7873),
+    "lucknow": (26.8467, 80.9462),
+    "london": (51.5072, -0.1276),
+    "new york": (40.7128, -74.0060),
+    "singapore": (1.3521, 103.8198),
+    "tokyo": (35.6762, 139.6503),
+}
+_geocode_cache: dict[str, tuple[float, float, str]] = {}
+
+
+async def geocode_location_async(
+    name: str,
+    async_client_cls: Any = httpx.AsyncClient,
+    replay_mode: bool = False,
+) -> tuple[float, float, str]:
+    """Resolve any city/place name to (lat, lon, resolved_name) via Open-Meteo Geocoding API + fallback."""
+    cleaned = name.strip()
+    key = cleaned.lower()
+    if key in _geocode_cache:
+        return _geocode_cache[key]
+
+    if not replay_mode:
+        url = f"https://geocoding-api.open-meteo.com/v1/search?name={cleaned}&count=1&language=en&format=json"
+        try:
+            async with async_client_cls(timeout=2.5) as client:
+                resp = await client.get(url)
+                resp.raise_for_status()
+                results = (resp.json() or {}).get("results") or []
+                if results:
+                    r0 = results[0]
+                    lat, lon = float(r0["latitude"]), float(r0["longitude"])
+                    label = str(r0.get("name") or cleaned)
+                    if r0.get("country"):
+                        label = f"{label}, {r0['country']}"
+                    _geocode_cache[key] = (lat, lon, label)
+                    return lat, lon, label
+        except Exception:
+            pass
+
+    if key in _CITY_COORDS_FALLBACK:
+        lat, lon = _CITY_COORDS_FALLBACK[key]
+        return lat, lon, cleaned
+
+    raise ValueError(f"Could not geocode location '{name}'.")
 
 
 async def fetch_weather_async(
@@ -266,3 +330,13 @@ def extract_window_peaks(
     peak_t = max(temps) if temps else 42.0
     peak_s = max(solars) if solars else (0.0 if departure_window == "overnight" else 900.0)
     return round(peak_t, 1), round(max(0.0, peak_s), 1)
+
+
+def extract_peak_humidity(weather_data: dict[str, Any], default: float = 65.0) -> float:
+    """Extract peak or current relative humidity (%) from Open-Meteo payload."""
+    current = weather_data.get("current") or {}
+    if current.get("relative_humidity_2m") is not None:
+        return round(float(current["relative_humidity_2m"]), 1)
+    hourly = weather_data.get("hourly") or {}
+    hums = [float(v) for v in (hourly.get("relative_humidity_2m") or [])[:24] if v is not None]
+    return round(max(hums) if hums else default, 1)
