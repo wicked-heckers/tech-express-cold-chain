@@ -17,8 +17,11 @@ export type AppMode = 'LIVE' | 'REPLAY';
 /** Operational risk status for an active cold-chain shipment. */
 export type ShipmentStatus = 'SAFE' | 'WARNING' | 'LOCKED';
 
-/** Supported Eastern India biologic transit highway corridors. */
-export type CorridorId = 'NH-16' | 'NH-19' | 'NH-12-27';
+/** Preset Eastern India biologic transit highway corridors. */
+export type PresetCorridorId = 'NH-16' | 'NH-19' | 'NH-12-27';
+
+/** Supported highway corridors or custom global origin -> destination route. */
+export type CorridorId = PresetCorridorId | 'CUSTOM';
 
 /** Supported biologic product identifiers in the molecule state machine. */
 export type BiologicId =
@@ -98,6 +101,10 @@ export interface PreDispatchRequest {
   packagingTier: PackagingTierId;
   departureWindow: DepartureWindow;
   nablValid: boolean;
+  originName?: string;
+  destinationName?: string;
+  originCoords?: [number, number];
+  destCoords?: [number, number];
 }
 
 /** Comparison row contrasting ISTA 7D (35°C) vs. Eastern India van (52°C) holdover. */
@@ -113,6 +120,7 @@ export interface HoldoverComparisonRow {
 export interface RouteWeatherSummary {
   peakAmbientC: number;
   shortwaveIrradianceWm2: number;
+  peakHumidityPct?: number;
   imdAlertFlag: string | null;
   corridorLabel: string;
 }
@@ -131,7 +139,17 @@ export interface PreDispatchEvaluation {
   weather: RouteWeatherSummary;
   weatherSource?: string;
   routingSource?: string;
+  origin?: string;
+  destination?: string;
+  routeDistanceKm?: number;
   holdoverComparison: HoldoverComparisonRow[];
+  quantileP10C?: number;
+  quantileP50C?: number;
+  quantileP90C?: number;
+  cqrQHat?: number;
+  conformalIntervalC?: [number, number];
+  cqrDecision?: string;
+  cqrMitigations?: string[];
 }
 
 /** Payload for dispatching a cleared shipment onto the live control tower. */

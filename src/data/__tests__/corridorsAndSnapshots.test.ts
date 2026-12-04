@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type {
-  CorridorId,
   PackagingTierId,
+  PresetCorridorId,
   ReplaySnapshotsData,
   StressScenarioId,
 } from '../../api/types';
@@ -30,7 +30,7 @@ function assertLngLatInEasternIndiaBounds(coord: number[]): void {
 
 describe('Eastern India GeoJSON Corridors (src/data/corridors.ts)', () => {
   it('defines CORRIDOR_METADATA for NH-16, NH-19, and NH-12-27', () => {
-    const ids: CorridorId[] = ['NH-16', 'NH-19', 'NH-12-27'];
+    const ids: PresetCorridorId[] = ['NH-16', 'NH-19', 'NH-12-27'];
     for (const id of ids) {
       expect(CORRIDOR_METADATA[id]).toBeDefined();
       expect(CORRIDOR_METADATA[id].id).toBe(id);

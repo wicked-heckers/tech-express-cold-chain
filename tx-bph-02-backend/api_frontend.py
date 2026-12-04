@@ -213,12 +213,14 @@ def _ist_str(iso_ts: str | None = None) -> str:
 
 
 def _resolve_corridor_id(manifest: dict[str, Any] | None, batch_id: str) -> str:
-    if manifest and manifest.get("corridor_id") in _CORRIDORS:
+    if manifest and (manifest.get("corridor_id") in _CORRIDORS or manifest.get("corridor_id") == "CUSTOM"):
         return str(manifest["corridor_id"])
     if "NH19" in batch_id:
         return "NH-19"
     if "NH12" in batch_id:
         return "NH-12-27"
+    if "CUSTOM" in batch_id:
+        return "CUSTOM"
     return "NH-16"
 
 
@@ -264,6 +266,14 @@ def _format_summary(
     lat = float(last_row["lat"]) if last_row else 21.4942
     lon = float(last_row["lon"]) if last_row else 86.9336
     corridor_id = _resolve_corridor_id(manifest, bs["batch_id"])
+    corridor_meta = _CORRIDORS.get(corridor_id, _CORRIDORS["NH-16"])
+    origin_label = manifest["origin"] if manifest else "Kolkata Central Pharma CFA"
+    dest_label = manifest["destination"] if manifest else corridor_meta["dest"]
+    corridor_label = (
+        f"{origin_label} → {dest_label}"
+        if corridor_id == "CUSTOM"
+        else corridor_meta["label"]
+    )
     status_map = {"SAFE": "SAFE", "WARNING": "WARNING", "QUARANTINED": "LOCKED"}
     is_frozen = (
         freeze_locked
@@ -276,9 +286,9 @@ def _format_summary(
         "biologicId": _drug_id_from_name(profile.name),
         "biologicName": profile.name,
         "corridorId": corridor_id,
-        "corridorLabel": _CORRIDORS[corridor_id]["label"],
-        "origin": manifest["origin"] if manifest else "Kolkata Central Pharma CFA",
-        "destination": manifest["destination"] if manifest else _CORRIDORS[corridor_id]["dest"],
+        "corridorLabel": corridor_label,
+        "origin": origin_label,
+        "destination": dest_label,
         "packagingTier": (
             manifest["frontend_tier"]
             if manifest and manifest.get("frontend_tier") in _TIER_TO_BACKEND
@@ -286,16 +296,16 @@ def _format_summary(
         ),
         "status": status_map.get(bs["status"], "WARNING"),
         "rtaHours": float(bs["rta_hours_mean"]),
-        "rttHours": _CORRIDORS[corridor_id]["baseline_h"],
+        "rttHours": corridor_meta["baseline_h"],
         "rtaLowHours": float(bs["rta_hours_low"]),
-        "rttHighHours": _CORRIDORS[corridor_id]["rtt_high_h"],
+        "rttHighHours": corridor_meta["rtt_high_h"],
         "coreTempC": core,
         "airTempC": air,
         "torRemainingPct": tor_pct,
         "freezeLocked": is_frozen,
         "tamperAlert": last_row is not None and last_row["regime_class"] != "NOMINAL",
         "coordinates": [lon, lat],
-        "etaLabel": f"ETA {_CORRIDORS[corridor_id]['baseline_h']:.1f}h (Live)",
+        "etaLabel": f"ETA {corridor_meta['baseline_h']:.1f}h (Live)",
         "sensorId": sensor_meta["sensorId"] if sensor_meta else "SENS-CORE-01",
         "nablCertId": sensor_meta["nablCertNumber"] if sensor_meta else "NABL-TC-6601-KOL",
         "nablExpiry": sensor_meta["nablExpiry"] if sensor_meta else "2027-06-30",
@@ -469,7 +479,7 @@ def _build_qa_dossier(session: Any, bs: dict[str, Any]) -> dict[str, Any]:
     manifest = get_batch_manifest(session, batch_id)
     sensor_meta = _resolve_sensor_meta(session, manifest)
     corridor_id = _resolve_corridor_id(manifest, batch_id)
-    default_lon, default_lat = _CORRIDORS[corridor_id]["coords"]
+    default_lon, default_lat = _CORRIDORS.get(corridor_id, _CORRIDORS["NH-16"])["coords"]
     lat_val = float(last_pt["lat"]) if last_pt else float(default_lat)
     lon_val = float(last_pt["lon"]) if last_pt else float(default_lon)
     lsfo_info = compute_dynamic_lsfo(
@@ -927,8 +937,9 @@ async def evaluate_pre_dispatch_api(req: PreDispatchEvalIn) -> dict[str, Any]:
 
 
 @router.post("/shipments")
-def create_shipment_api(req: CreateShipmentIn) -> dict[str, Any]:
-    from main import TelemetryPacket, _process_packet_sync
+async def create_shipment_api(req: CreateShipmentIn) -> dict[str, Any]:
+    import httpx
+    from main import TelemetryPacket, _process_packet_sync, get_replay_mode, publish_ws_sync
 
     if not req.nablValid:
         raise HTTPException(
@@ -937,44 +948,79 @@ def create_shipment_api(req: CreateShipmentIn) -> dict[str, Any]:
         )
 
     profile = get_molecule_profile(req.biologicId)
-    corridor = _CORRIDORS[req.corridorId]
+    corridor = _CORRIDORS.get(req.corridorId, _CORRIDORS["NH-16"])
     pkg_backend = _TIER_TO_BACKEND[req.packagingTier]
-    batch_id = f"SHP-{req.corridorId.replace('-', '')}-{uuid.uuid4().hex[:6].upper()}"
-    with get_session() as session:
-        if req.sensorIds:
-            nabl_errors = validate_sensors_nabl(session, req.sensorIds)
-            if nabl_errors:
-                raise HTTPException(status_code=422, detail="; ".join(nabl_errors))
-        register_batch_manifest(
-            session=session,
+    replay = get_replay_mode()
+
+    orig_lon, orig_lat = req.originCoords if req.originCoords is not None else corridor["origin_coords"]
+    dest_lon, dest_lat = req.destCoords if req.destCoords is not None else corridor["dest_coords"]
+    origin_label = req.originName or req.origin or "Kolkata Central Pharma CFA"
+    dest_label = req.destinationName or req.destination or str(corridor["dest"])
+
+    if req.originName and req.originCoords is None:
+        try:
+            orig_lat, orig_lon, origin_label = await weather_service.geocode_location_async(
+                req.originName, async_client_cls=httpx.AsyncClient, replay_mode=replay
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if req.destinationName and req.destCoords is None:
+        try:
+            dest_lat, dest_lon, dest_label = await weather_service.geocode_location_async(
+                req.destinationName, async_client_cls=httpx.AsyncClient, replay_mode=replay
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    is_custom_route = bool(
+        req.originName or req.destinationName or req.originCoords or req.destCoords or req.corridorId == "CUSTOM"
+    )
+    corridor_id_to_store = "CUSTOM" if is_custom_route else req.corridorId
+    if is_custom_route:
+        init_lat = round((orig_lat + dest_lat) / 2.0, 4)
+        init_lon = round((orig_lon + dest_lon) / 2.0, 4)
+    else:
+        init_lat = float(corridor["coords"][1])
+        init_lon = float(corridor["coords"][0])
+
+    batch_id = f"SHP-{corridor_id_to_store.replace('-', '')}-{uuid.uuid4().hex[:6].upper()}"
+
+    def _create_sync() -> dict[str, Any]:
+        with get_session() as session:
+            if req.sensorIds:
+                nabl_errors = validate_sensors_nabl(session, req.sensorIds)
+                if nabl_errors:
+                    raise HTTPException(status_code=422, detail="; ".join(nabl_errors))
+            register_batch_manifest(
+                session=session,
+                batch_id=batch_id,
+                drug_name=profile.name,
+                packaging_tier=pkg_backend,
+                origin=origin_label[:64],
+                destination=dest_label[:64],
+                corridor_id=corridor_id_to_store,
+                sensor_id=req.sensorIds[0] if req.sensorIds else "SENS-CORE-01",
+                frontend_tier=req.packagingTier,
+            )
+        pkt = TelemetryPacket(
             batch_id=batch_id,
+            timestamp=datetime.now(timezone.utc).isoformat(),
+            air_temp=5.1,
+            core_temp=4.35,
+            fan_amps=1.15 if pkg_backend == "ACTIVE_REEFER" else 0.0,
+            door_open=0,
+            light_exposed=0,
+            lat=init_lat,
+            lon=init_lon,
             drug_name=profile.name,
             packaging_tier=pkg_backend,
-            origin=req.origin or "Kolkata Central Pharma CFA",
-            destination=req.destination or corridor["dest"],
-            corridor_id=req.corridorId,
-            sensor_id=req.sensorIds[0] if req.sensorIds else "SENS-CORE-01",
-            frontend_tier=req.packagingTier,
         )
-    pkt = TelemetryPacket(
-        batch_id=batch_id,
-        timestamp=datetime.now(timezone.utc).isoformat(),
-        air_temp=5.1,
-        core_temp=4.35,
-        fan_amps=1.15 if pkg_backend == "ACTIVE_REEFER" else 0.0,
-        door_open=0,
-        light_exposed=0,
-        lat=corridor["coords"][1],
-        lon=corridor["coords"][0],
-        drug_name=profile.name,
-        packaging_tier=pkg_backend,
-    )
-    _process_packet_sync(pkt, dt_min=0.05)
-    from main import publish_ws_sync
+        _process_packet_sync(pkt, dt_min=0.05)
+        publish_ws_sync({"type": "fleet_update", "batch_id": batch_id, "event": "dispatched"})
+        with get_session() as session:
+            return _build_detail(session, batch_id)
 
-    publish_ws_sync({"type": "fleet_update", "batch_id": batch_id, "event": "dispatched"})
-    with get_session() as session:
-        return _build_detail(session, batch_id)
+    return await asyncio.to_thread(_create_sync)
 
 
 @router.get("/shipments/{shipment_id}")
@@ -1017,7 +1063,7 @@ def run_stress_test_api(shipment_id: str, req: StressTestIn) -> dict[str, Any]:
         manifest = get_batch_manifest(session, shipment_id)
         last_pt = get_last_telemetry_point(session, shipment_id)
         corridor_id = _resolve_corridor_id(manifest, shipment_id)
-        default_lon, default_lat = _CORRIDORS[corridor_id]["coords"]
+        default_lon, default_lat = _CORRIDORS.get(corridor_id, _CORRIDORS["NH-16"])["coords"]
         lat = float(last_pt["lat"]) if last_pt else float(default_lat)
         lon = float(last_pt["lon"]) if last_pt else float(default_lon)
 

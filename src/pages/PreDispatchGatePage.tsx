@@ -42,6 +42,7 @@ const CORRIDOR_OPTIONS: readonly CorridorOption[] = [
   { id: 'NH-16', label: 'NH-16: Kolkata → Berhampur' },
   { id: 'NH-19', label: 'NH-19: Kolkata → Patna / Ranchi' },
   { id: 'NH-12-27', label: 'NH-12/NH-27: Kolkata → Siliguri → Guwahati' },
+  { id: 'CUSTOM', label: 'Custom Route: Any Origin → Destination (Live Geocoding)' },
 ];
 
 const PACKAGING_TIER_OPTIONS: readonly PackagingTierOption[] = [
@@ -94,6 +95,10 @@ export function PreDispatchGatePage() {
 
   const [biologicId, setBiologicId] = useState<BiologicId>('trastuzumab');
   const [corridorId, setCorridorId] = useState<CorridorId>('NH-16');
+  const [customOriginInput, setCustomOriginInput] = useState<string>('Mumbai');
+  const [customDestinationInput, setCustomDestinationInput] = useState<string>('Pune');
+  const [committedOrigin, setCommittedOrigin] = useState<string>('Mumbai');
+  const [committedDestination, setCommittedDestination] = useState<string>('Pune');
   const [packagingTier, setPackagingTier] = useState<PackagingTierId>(
     'eps_conditioned_gel',
   );
@@ -140,6 +145,12 @@ export function PreDispatchGatePage() {
       packagingTier,
       departureWindow,
       nablValid,
+      ...(corridorId === 'CUSTOM'
+        ? {
+            originName: committedOrigin,
+            destinationName: committedDestination,
+          }
+        : {}),
     })
       .then((nextEvaluation) => {
         if (evalSeqRef.current === seq) {
@@ -161,14 +172,39 @@ export function PreDispatchGatePage() {
           setIsEvaluating(false);
         }
       });
-  }, [biologicId, corridorId, packagingTier, departureWindow, nablValid, mode]);
+  }, [
+    biologicId,
+    corridorId,
+    committedOrigin,
+    committedDestination,
+    packagingTier,
+    departureWindow,
+    nablValid,
+    mode,
+  ]);
 
   const selectedBiologic = resolveBiologicProfileSafe(biologicId);
-  const selectedCorridor = CORRIDOR_METADATA[corridorId];
+  const isCustomRoute = corridorId === 'CUSTOM';
+  const selectedCorridor =
+    CORRIDOR_METADATA[corridorId === 'CUSTOM' ? 'NH-16' : corridorId];
   const requiredHours = evaluation.rttHighHours + evaluation.bufferHours;
   const nablLockActive = !nablValid || evaluation.nablLockActive;
   const isCleared = evaluation.cleared && !nablLockActive;
   const canDispatch = isCleared && !isDispatching && !isEvaluating;
+
+  function applyCustomRoute() {
+    const nextOrigin = customOriginInput.trim();
+    const nextDestination = customDestinationInput.trim();
+    if (!nextOrigin || !nextDestination) {
+      showToast(
+        'Enter both Origin and Destination city/hub names for custom routing.',
+        'amber',
+      );
+      return;
+    }
+    setCommittedOrigin(nextOrigin);
+    setCommittedDestination(nextDestination);
+  }
 
   function syncNablSelection(nextValid: boolean) {
     setNablValid(nextValid);
@@ -194,6 +230,14 @@ export function PreDispatchGatePage() {
         departureWindow,
         nablValid,
         sensorIds: selectedSensorId ? [selectedSensorId] : undefined,
+        ...(isCustomRoute
+          ? {
+              origin: evaluation.origin ?? committedOrigin,
+              destination: evaluation.destination ?? committedDestination,
+              originName: committedOrigin,
+              destinationName: committedDestination,
+            }
+          : {}),
       });
       showToast(
         `Dispatched ${created.summary.id} (${created.summary.biologicName}) onto ${created.summary.corridorId} monitor`,
@@ -397,13 +441,102 @@ export function PreDispatchGatePage() {
                 </option>
               ))}
             </select>
+
+            {isCustomRoute && (
+              <div className="rounded-xl border-2 border-emerald-200 bg-emerald-50/60 p-3.5 space-y-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-900">
+                  Live Geocoded Route (Origin → Destination)
+                </p>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="custom-origin-input"
+                      className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
+                    >
+                      Origin City / Hub
+                    </label>
+                    <input
+                      id="custom-origin-input"
+                      type="text"
+                      value={customOriginInput}
+                      onChange={(e) => setCustomOriginInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          applyCustomRoute();
+                        }
+                      }}
+                      placeholder="e.g. Mumbai"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="custom-destination-input"
+                      className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
+                    >
+                      Destination City / Hub
+                    </label>
+                    <input
+                      id="custom-destination-input"
+                      type="text"
+                      value={customDestinationInput}
+                      onChange={(e) => setCustomDestinationInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          applyCustomRoute();
+                        }
+                      }}
+                      placeholder="e.g. Pune"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={applyCustomRoute}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-1"
+                  >
+                    Evaluate Custom Route
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="rounded-lg bg-gradient-to-r from-blue-50 to-indigo-50 border-2 border-blue-200 px-3 py-2.5 shadow-sm">
               <p className="text-xs text-blue-900 font-medium leading-relaxed">
-                <span className="font-black">{selectedCorridor.routeName}</span>
-                <span className="mx-2">•</span>
-                <span className="tabular-telemetry">Baseline {selectedCorridor.baselineTransitHours.toFixed(1)}h</span>
-                <span className="mx-2">•</span>
-                <span className="tabular-telemetry font-bold">P95 {selectedCorridor.rttHighHours.toFixed(1)}h</span>
+                {isCustomRoute ? (
+                  <>
+                    <span className="font-black">
+                      {evaluation.origin ?? committedOrigin} →{' '}
+                      {evaluation.destination ?? committedDestination}
+                    </span>
+                    <span className="mx-2">•</span>
+                    <span className="tabular-telemetry">
+                      {evaluation.routeDistanceKm !== undefined
+                        ? `${evaluation.routeDistanceKm.toFixed(1)} km`
+                        : 'Live OSRM Distance'}
+                    </span>
+                    <span className="mx-2">•</span>
+                    <span className="tabular-telemetry font-bold">
+                      P95 {evaluation.rttHighHours.toFixed(1)}h
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="font-black">{selectedCorridor.routeName}</span>
+                    <span className="mx-2">•</span>
+                    <span className="tabular-telemetry">
+                      Baseline {selectedCorridor.baselineTransitHours.toFixed(1)}h
+                    </span>
+                    <span className="mx-2">•</span>
+                    <span className="tabular-telemetry font-bold">
+                      P95 {selectedCorridor.rttHighHours.toFixed(1)}h
+                    </span>
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -641,6 +774,40 @@ export function PreDispatchGatePage() {
                       </p>
                     </div>
                   </div>
+                  {evaluation.weather.peakHumidityPct !== undefined && (
+                    <>
+                      <div
+                        className="h-12 w-px bg-gradient-to-b from-transparent via-slate-300 to-transparent"
+                        aria-hidden="true"
+                      />
+                      <div>
+                        <p className="text-[10px] font-black uppercase tracking-wider text-sky-700">
+                          Peak Humidity
+                        </p>
+                        <p className="tabular-telemetry text-2xl font-black text-slate-950 leading-none mt-1">
+                          {evaluation.weather.peakHumidityPct.toFixed(0)}%
+                        </p>
+                      </div>
+                    </>
+                  )}
+                  {evaluation.conformalIntervalC &&
+                    evaluation.conformalIntervalC.length === 2 && (
+                      <>
+                        <div
+                          className="h-12 w-px bg-gradient-to-b from-transparent via-slate-300 to-transparent"
+                          aria-hidden="true"
+                        />
+                        <div>
+                          <p className="text-[10px] font-black uppercase tracking-wider text-indigo-700">
+                            Split CQR Arrival Band
+                          </p>
+                          <p className="tabular-telemetry text-lg font-black text-slate-950 leading-none mt-1.5">
+                            {evaluation.conformalIntervalC[0].toFixed(1)}–
+                            {evaluation.conformalIntervalC[1].toFixed(1)}°C
+                          </p>
+                        </div>
+                      </>
+                    )}
                 </div>
 
                 <div>

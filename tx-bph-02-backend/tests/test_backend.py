@@ -2785,3 +2785,45 @@ def test_task038_physics_aci_mkt_pdf_heatmap_and_cleanup(isolated_db: str) -> No
         assert frz["hardFreezeLockout"] is True
         assert 2.0 <= frz["uspMktC"] <= 8.0
         assert frz["uspMktPass"] is True
+
+
+def test_custom_corridor_dispatch_lifecycle(isolated_db: str) -> None:
+    import weather_service
+    from main import app
+
+    weather_service._geocode_cache.clear()
+    with TestClient(app) as client:
+        client.post("/api/system/replay-mode", json={"replayMode": True})
+        created = client.post(
+            "/api/shipments",
+            json={
+                "biologicId": "trastuzumab",
+                "corridorId": "CUSTOM",
+                "originName": "Mumbai",
+                "destinationName": "Pune",
+                "packagingTier": "vip_pcm_5c",
+                "departureWindow": "daytime",
+                "nablValid": True,
+            },
+        )
+        assert created.status_code == 200
+        det = created.json()
+        batch_id = det["summary"]["id"]
+        assert batch_id.startswith("SHP-CUSTOM-")
+        assert det["summary"]["corridorId"] == "CUSTOM"
+        assert "Mumbai" in det["summary"]["origin"]
+        assert "Pune" in det["summary"]["destination"]
+        assert "Mumbai" in det["summary"]["corridorLabel"]
+        assert "Pune" in det["summary"]["corridorLabel"]
+
+        listing = client.get("/api/shipments")
+        assert listing.status_code == 200
+        assert any(s["id"] == batch_id and s["corridorId"] == "CUSTOM" for s in listing.json()["shipments"])
+
+        rescue = client.get(f"/api/shipments/{batch_id}/rescue-nodes")
+        assert rescue.status_code == 200
+
+        stressed = client.post(f"/api/shipments/{batch_id}/stress-test", json={"scenario": "heatwave_shift"})
+        assert stressed.status_code == 200
+        assert stressed.json()["activeScenario"] == "heatwave_shift"
+        client.post("/api/system/replay-mode", json={"replayMode": False})

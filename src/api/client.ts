@@ -20,6 +20,7 @@ import type {
   NablSensorRecord,
   PreDispatchEvaluation,
   PreDispatchRequest,
+  PresetCorridorId,
   QaDossier,
   QaSignOffRequest,
   ReplaySnapshotsData,
@@ -39,25 +40,29 @@ const NABL_LOCK_REASON =
 
 const replaySnapshots = replaySnapshotsRaw as unknown as ReplaySnapshotsData;
 
-const CORRIDOR_TEMPLATE_ID: Record<CorridorId, string> = {
+function toPresetCorridorId(corridorId: CorridorId): PresetCorridorId {
+  return corridorId === 'CUSTOM' ? 'NH-16' : corridorId;
+}
+
+const CORRIDOR_TEMPLATE_ID: Record<PresetCorridorId, string> = {
   'NH-16': 'SHP-NH16-001',
   'NH-19': 'SHP-NH19-002',
   'NH-12-27': 'SHP-NH12-003',
 };
 
-const CORRIDOR_IRRADIANCE_WM2: Record<CorridorId, number> = {
+const CORRIDOR_IRRADIANCE_WM2: Record<PresetCorridorId, number> = {
   'NH-16': 942,
   'NH-19': 895,
   'NH-12-27': 810,
 };
 
-const CORRIDOR_IMD_ALERT: Record<CorridorId, string | null> = {
+const CORRIDOR_IMD_ALERT: Record<PresetCorridorId, string | null> = {
   'NH-16': 'IMD Red Heat Alert: Jharsuguda–Bolangir & NH-16 Coastal',
   'NH-19': 'IMD Orange Heat Advisory: Dhanbad–Gaya Chota Nagpur',
   'NH-12-27': null,
 };
 
-const CORRIDOR_COORDINATES: Record<CorridorId, [number, number]> = {
+const CORRIDOR_COORDINATES: Record<PresetCorridorId, [number, number]> = {
   'NH-16': [86.9336, 21.4942],
   'NH-19': [86.4304, 23.7957],
   'NH-12-27': [88.1411, 25.0108],
@@ -241,6 +246,9 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
 
 function buildPreDispatchKey(body: PreDispatchRequest): string {
   const nablKey = body.nablValid ? 'valid' : 'expired';
+  if (body.corridorId === 'CUSTOM' || body.originName || body.destinationName) {
+    return `${body.biologicId}|${body.corridorId}|${body.originName ?? ''}|${body.destinationName ?? ''}|${body.packagingTier}|${body.departureWindow}|${nablKey}`;
+  }
   return `${body.biologicId}|${body.corridorId}|${body.packagingTier}|${body.departureWindow}|${nablKey}`;
 }
 
@@ -268,19 +276,23 @@ function buildDeterministicPreDispatch(
     replaySnapshots.preDispatch.default ??
       Object.values(replaySnapshots.preDispatch)[0],
   );
-  const corridor = CORRIDOR_METADATA[body.corridorId];
+  const presetId = toPresetCorridorId(body.corridorId);
+  const corridor = CORRIDOR_METADATA[presetId];
   const matchedTier = template.holdoverComparison.find(
     (row) => row.tierId === body.packagingTier,
   );
   const baseRta = matchedTier?.easternIndia52CHours ?? 14.3;
   const corridorBonus =
-    body.corridorId === 'NH-19' ? 2.8 : body.corridorId === 'NH-12-27' ? 4.4 : 0;
+    presetId === 'NH-19' ? 2.8 : presetId === 'NH-12-27' ? 4.4 : 0;
   const departureBonus = body.departureWindow === 'overnight' ? 11.1 : 0;
   const rtaLowHours = Number((baseRta + corridorBonus + departureBonus).toFixed(1));
-  const rttHighHours = corridor.rttHighHours;
+  const isCustomRoute = body.corridorId === 'CUSTOM';
+  const rttHighHours = isCustomRoute ? 10.5 : corridor.rttHighHours;
   const bufferHours = 6.0;
   const cleared = body.nablValid && rtaLowHours >= rttHighHours + bufferHours;
   const comparator = cleared ? '≥' : '<';
+  const origLabel = body.originName?.trim() || 'Mumbai';
+  const destLabel = body.destinationName?.trim() || 'Pune';
 
   const evaluation: PreDispatchEvaluation = {
     key,
@@ -291,11 +303,13 @@ function buildDeterministicPreDispatch(
     rttHighHours,
     bufferHours,
     nablLockActive: false,
+    origin: isCustomRoute ? origLabel : undefined,
+    destination: isCustomRoute ? destLabel : undefined,
     weather: {
       peakAmbientC: corridor.peakAmbientC,
-      shortwaveIrradianceWm2: CORRIDOR_IRRADIANCE_WM2[body.corridorId],
-      imdAlertFlag: CORRIDOR_IMD_ALERT[body.corridorId],
-      corridorLabel: corridor.label,
+      shortwaveIrradianceWm2: CORRIDOR_IRRADIANCE_WM2[presetId],
+      imdAlertFlag: CORRIDOR_IMD_ALERT[presetId],
+      corridorLabel: isCustomRoute ? `${origLabel} → ${destLabel}` : corridor.label,
     },
     holdoverComparison: template.holdoverComparison,
   };
@@ -343,7 +357,7 @@ function buildSynthesizedOpsBanner(
 function synthesizeShipmentDetailFromSummary(
   summary: ShipmentSummary,
 ): ShipmentDetail {
-  const templateId = CORRIDOR_TEMPLATE_ID[summary.corridorId];
+  const templateId = CORRIDOR_TEMPLATE_ID[toPresetCorridorId(summary.corridorId)];
   const template = cloneData(
     replaySnapshots.shipmentDetails[templateId] ??
       Object.values(replaySnapshots.shipmentDetails)[0],
@@ -424,8 +438,9 @@ function createReplayShipment(body: CreateShipmentRequest): ShipmentDetail {
   const suffix = String(createdShipmentSeq);
   const corridorSlug = body.corridorId.replace(/-/g, '');
   const id = `SHP-${corridorSlug}-${suffix}`;
+  const presetId = toPresetCorridorId(body.corridorId);
   const biologic = getBiologicProfile(body.biologicId);
-  const corridor = CORRIDOR_METADATA[body.corridorId];
+  const corridor = CORRIDOR_METADATA[presetId];
   const evaluation = evaluatePreDispatchReplay(body);
 
   const status: ShipmentStatus = !body.nablValid
@@ -434,21 +449,26 @@ function createReplayShipment(body: CreateShipmentRequest): ShipmentDetail {
       ? 'SAFE'
       : 'WARNING';
 
+  const isCustomRoute = body.corridorId === 'CUSTOM';
+  const origName = body.originName?.trim() || body.origin?.trim() || 'Kolkata Central Pharma CFA';
+  const destName =
+    body.destinationName?.trim() ||
+    body.destination?.trim() ||
+    `${corridor.waypoints[corridor.waypoints.length - 1]} Pharma CFA`;
+
   const summary: ShipmentSummary = {
     id,
     lotId: `LOT-${body.biologicId.slice(0, 3).toUpperCase()}-2026-${suffix}`,
     biologicId: body.biologicId,
     biologicName: biologic.name,
     corridorId: body.corridorId,
-    corridorLabel: corridor.label,
-    origin: body.origin?.trim() || 'Kolkata Central Pharma CFA',
-    destination:
-      body.destination?.trim() ||
-      `${corridor.waypoints[corridor.waypoints.length - 1]} Pharma CFA`,
+    corridorLabel: isCustomRoute ? `${origName} → ${destName}` : corridor.label,
+    origin: origName,
+    destination: destName,
     packagingTier: body.packagingTier,
     status,
     rtaHours: evaluation.rtaLowHours,
-    rttHours: corridor.baselineTransitHours,
+    rttHours: isCustomRoute ? 10.5 : corridor.baselineTransitHours,
     rtaLowHours: evaluation.rtaLowHours,
     rttHighHours: evaluation.rttHighHours,
     coreTempC: 4.35,
@@ -456,8 +476,8 @@ function createReplayShipment(body: CreateShipmentRequest): ShipmentDetail {
     torRemainingPct: 100,
     freezeLocked: false,
     tamperAlert: !body.nablValid,
-    coordinates: CORRIDOR_COORDINATES[body.corridorId],
-    etaLabel: `ETA ${corridor.baselineTransitHours.toFixed(1)}h (Dispatched)`,
+    coordinates: CORRIDOR_COORDINATES[presetId],
+    etaLabel: `ETA ${(isCustomRoute ? 10.5 : corridor.baselineTransitHours).toFixed(1)}h (Dispatched)`,
     nablCertId: `NABL-TC-${6600 + createdShipmentSeq}-KOL`,
     nablExpiry: body.nablValid ? '2027-06-30' : '2025-12-31',
   };
