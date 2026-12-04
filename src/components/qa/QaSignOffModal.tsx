@@ -184,7 +184,7 @@ export function QaSignOffModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-sm"
       onClick={() => {
         if (!isSubmitting) {
           onClose();
@@ -199,7 +199,7 @@ export function QaSignOffModal({
         aria-describedby={subtitleId}
         onKeyDown={handleDialogKeyDown}
         onClick={(event) => event.stopPropagation()}
-        className="w-full max-w-lg rounded-xl border border-slate-200 bg-white shadow-xl"
+        className="w-full max-w-lg rounded-3xl border border-white/90 bg-white/95 backdrop-blur-xl shadow-[0_28px_60px_-20px_rgba(15,23,42,0.3)]"
       >
         <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-4">
           <div>
