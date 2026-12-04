@@ -274,7 +274,7 @@ function buildDeterministicPreDispatch(
   const key = buildPreDispatchKey(body);
   const template = cloneData(
     replaySnapshots.preDispatch.default ??
-      Object.values(replaySnapshots.preDispatch)[0],
+    Object.values(replaySnapshots.preDispatch)[0],
   );
   const presetId = toPresetCorridorId(body.corridorId);
   const corridor = CORRIDOR_METADATA[presetId];
@@ -360,7 +360,7 @@ function synthesizeShipmentDetailFromSummary(
   const templateId = CORRIDOR_TEMPLATE_ID[toPresetCorridorId(summary.corridorId)];
   const template = cloneData(
     replaySnapshots.shipmentDetails[templateId] ??
-      Object.values(replaySnapshots.shipmentDetails)[0],
+    Object.values(replaySnapshots.shipmentDetails)[0],
   );
   const nominalSeriesSource =
     summary.status === 'SAFE' && template.summary.status !== 'SAFE'
@@ -537,7 +537,7 @@ function mergeStressTestReplay(
   merged.summary.status = hardFreezeLockout
     ? 'LOCKED'
     : merged.opsBanner?.severity === 'crimson' ||
-        merged.opsBanner?.severity === 'amber'
+      merged.opsBanner?.severity === 'amber'
       ? 'WARNING'
       : 'SAFE';
 
@@ -750,7 +750,7 @@ export function downloadAuditPdf(id: string): Promise<AuditPdfDownload> {
       url: '/sample_alcoa_report.pdf',
       filename,
       auditSha256: null,
-      revoke: () => {},
+      revoke: () => { },
     }),
   );
 }

@@ -1198,22 +1198,23 @@ async def _fetch_nh16_weather(lat: float = 20.4625, lon: float = 85.8830) -> tup
     )
 
 
-async def _fetch_route_eta(
+async def _fetch_route_with_geometry(
     origin_lat: float = 22.5726,
     origin_lon: float = 88.3639,
     dest_lat: float = 20.4625,
     dest_lon: float = 85.8830,
-) -> tuple[float, float, str]:
-    """Fetch real road transit hours & km via OSRM -> Mapbox Directions -> circuity baseline fallback."""
+) -> tuple[float, float, str, list[list[float]]]:
+    """Fetch road transit hours, km, and GeoJSON polyline via OSRM -> Mapbox Directions -> fallback."""
+    fallback_line = [[origin_lon, origin_lat], [dest_lon, dest_lat]]
     if get_replay_mode():
         road_km = round(haversine_km(origin_lat, origin_lon, dest_lat, dest_lon) * 1.28, 1)
         speed = 28.0 if dest_lat >= 25.0 else 42.0
-        return round(max(1.5, road_km / speed), 2), road_km, "replay_corridor_baseline"
+        return round(max(1.5, road_km / speed), 2), road_km, "replay_corridor_baseline", fallback_line
 
     cur = get_settings()
     osrm_url = (
         f"{cur.osrm_base_url}/{origin_lon},{origin_lat};{dest_lon},{dest_lat}"
-        "?overview=false"
+        "?overview=full&geometries=geojson"
     )
     if weather_service.circuit_breaker.allow_request("osrm", redis_store=redis_store):
         try:
@@ -1226,7 +1227,8 @@ async def _fetch_route_eta(
                     weather_service.circuit_breaker.record_success("osrm", redis_store=redis_store)
                     dur_h = round(float(routes[0]["duration"]) / 3600.0, 2)
                     dist_km = round(float(routes[0]["distance"]) / 1000.0, 1)
-                    return dur_h, dist_km, "osrm_live"
+                    coords = (routes[0].get("geometry") or {}).get("coordinates") or fallback_line
+                    return dur_h, dist_km, "osrm_live", coords
                 weather_service.circuit_breaker.record_failure("osrm", redis_store=redis_store)
         except Exception:
             weather_service.circuit_breaker.record_failure("osrm", redis_store=redis_store)
@@ -1235,7 +1237,7 @@ async def _fetch_route_eta(
         mb_url = (
             f"https://api.mapbox.com/directions/v5/mapbox/driving/"
             f"{origin_lon},{origin_lat};{dest_lon},{dest_lat}"
-            f"?overview=false&access_token={cur.mapbox_access_token}"
+            f"?overview=full&geometries=geojson&access_token={cur.mapbox_access_token}"
         )
         try:
             async with httpx.AsyncClient(timeout=cur.osrm_timeout_seconds) as client:
@@ -1246,13 +1248,33 @@ async def _fetch_route_eta(
                 if routes:
                     dur_h = round(float(routes[0]["duration"]) / 3600.0, 2)
                     dist_km = round(float(routes[0]["distance"]) / 1000.0, 1)
-                    return dur_h, dist_km, "mapbox_directions_fallback"
+                    coords = (routes[0].get("geometry") or {}).get("coordinates") or fallback_line
+                    return dur_h, dist_km, "mapbox_directions_fallback", coords
         except Exception:
             pass
 
-    road_km = round(haversine_km(origin_lat, origin_lon, dest_lat, dest_lon) * 1.28, 1)
-    speed = 28.0 if dest_lat >= 25.0 else 42.0
-    return round(max(1.5, road_km / speed), 2), road_km, "nh16_static_baseline"
+    if (
+        abs(origin_lat - 22.5726) < 1e-4
+        and abs(origin_lon - 88.3639) < 1e-4
+        and abs(dest_lat - 20.4625) < 1e-4
+        and abs(dest_lon - 85.8830) < 1e-4
+    ):
+        return 10.5, 440.0, "nh16_static_baseline", fallback_line
+
+    road_km = round(haversine_km(origin_lat, origin_lon, dest_lat, dest_lon) * 1.25, 1)
+    dur_h = round(max(0.5, road_km / 52.0), 2)
+    return dur_h, road_km, "haversine_road_fallback", fallback_line
+
+
+async def _fetch_route_eta(
+    origin_lat: float = 22.5726,
+    origin_lon: float = 88.3639,
+    dest_lat: float = 20.4625,
+    dest_lon: float = 85.8830,
+) -> tuple[float, float, str]:
+    """Fetch real road transit hours & km via OSRM -> Mapbox Directions -> circuity baseline fallback."""
+    dur_h, dist_km, source, _ = await _fetch_route_with_geometry(origin_lat, origin_lon, dest_lat, dest_lon)
+    return dur_h, dist_km, source
 
 
 @app.get("/pre-dispatch", dependencies=[Depends(verify_qa_key)])

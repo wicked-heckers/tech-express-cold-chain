@@ -23,6 +23,7 @@ import type {
 } from '../api/types';
 import { HoldoverBarChart } from '../components/charts/HoldoverBarChart';
 import { useAppState } from '../context/AppStateContext';
+import { RoutePreviewMap } from '../components/map/RoutePreviewMap';
 import { BIOLOGIC_LIST, resolveBiologicProfileSafe } from '../data/biologics';
 import { CORRIDOR_METADATA } from '../data/corridors';
 import { cn } from '../lib/cn';
@@ -236,6 +237,8 @@ export function PreDispatchGatePage() {
               destination: evaluation.destination ?? committedDestination,
               originName: committedOrigin,
               destinationName: committedDestination,
+              originCoords: evaluation.originCoords,
+              destCoords: evaluation.destCoords,
             }
           : {}),
       });
@@ -431,7 +434,7 @@ export function PreDispatchGatePage() {
               id="corridor-select"
               value={corridorId}
               onChange={(event) =>
-                setCorridorId(event.target.value as CorridorId)
+                setCorridorId(event.target.value as CorridorId | 'CUSTOM')
               }
               className="w-full rounded-xl border-2 border-slate-300 bg-white px-4 py-3.5 text-sm font-semibold text-slate-900 shadow-sm transition-all hover:border-emerald-500 focus:border-emerald-600 focus:outline-none focus:ring-4 focus:ring-emerald-500/20"
             >
@@ -441,7 +444,6 @@ export function PreDispatchGatePage() {
                 </option>
               ))}
             </select>
-
             {isCustomRoute && (
               <div className="rounded-xl border-2 border-emerald-200 bg-emerald-50/60 p-3.5 space-y-3">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-900">
@@ -702,6 +704,18 @@ export function PreDispatchGatePage() {
           className="xl:col-span-7 space-y-5"
         >
           {/* 1. Live Route Weather Strip - Modernized */}
+          {evaluation.routeGeometry && evaluation.originCoords && evaluation.destCoords && (
+            <RoutePreviewMap
+              originLabel={evaluation.origin ?? committedOrigin}
+              destinationLabel={evaluation.destination ?? committedDestination}
+              originCoords={evaluation.originCoords}
+              destCoords={evaluation.destCoords}
+              routeGeometry={evaluation.routeGeometry}
+              routeDistanceKm={evaluation.routeDistanceKm}
+              routingSource={evaluation.routingSource}
+            />
+          )}
+
           <div className="relative overflow-hidden rounded-2xl border-2 border-slate-200 bg-gradient-to-br from-white via-orange-50/30 to-red-50/30 shadow-lg animate-rise stagger-2">
             {/* Decorative background */}
             <div className="absolute top-0 right-0 w-64 h-64 bg-gradient-to-br from-orange-200/20 to-red-200/20 rounded-full blur-3xl -translate-y-20 translate-x-20" />

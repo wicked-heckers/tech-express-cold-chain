@@ -97,7 +97,7 @@ export interface ShipmentSummary {
 /** Input payload for T-24h pre-dispatch clearance evaluation. */
 export interface PreDispatchRequest {
   biologicId: BiologicId;
-  corridorId: CorridorId;
+  corridorId: CorridorId | 'CUSTOM';
   packagingTier: PackagingTierId;
   departureWindow: DepartureWindow;
   nablValid: boolean;
@@ -142,6 +142,9 @@ export interface PreDispatchEvaluation {
   origin?: string;
   destination?: string;
   routeDistanceKm?: number;
+  originCoords?: [number, number];
+  destCoords?: [number, number];
+  routeGeometry?: [number, number][];
   holdoverComparison: HoldoverComparisonRow[];
   quantileP10C?: number;
   quantileP50C?: number;
