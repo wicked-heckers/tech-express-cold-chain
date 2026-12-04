@@ -117,16 +117,16 @@ export function getBiologicProfile(id: BiologicId): BiologicProfile {
 
 const EXTRA_BIOLOGIC_PROFILES: Record<string, BiologicProfile> = {
   bevacizumab: {
-    id: 'trastuzumab',
+    id: 'bevacizumab' as BiologicId,
     name: 'Bevacizumab',
     biologicClass: 'Anti-VEGF Monoclonal Antibody',
     nominalRangeC: [2, 8],
     freezeLockoutLabel: '< 0°C',
     freezeThresholdC: 0,
-    validatedTorEnvelope: 'Single-period up to 48h at ≤ 25°C',
-    torBudgetHours: 48,
-    nonThermalFlags: ['Avoid freezing', 'Protect from light'],
-    lsfoEligibleWarm: true,
+    validatedTorEnvelope: 'Strict 2–8°C — Do not assume RT allowance for unopened vials',
+    torBudgetHours: 0,
+    nonThermalFlags: ['Avoid freezing', 'Protect from light', 'Avoid shaking'],
+    lsfoEligibleWarm: false,
   },
 };
 

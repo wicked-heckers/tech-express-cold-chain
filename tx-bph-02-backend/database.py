@@ -24,6 +24,7 @@ from sqlalchemy import (
     create_engine,
     delete,
     event,
+    func,
     inspect,
     select,
     text,
@@ -65,6 +66,18 @@ telemetry_logs = Table(
     Column("light_lux", Float, nullable=False, default=0.0),
     Column("is_valid_reading", Boolean, nullable=False, default=True),
     Column("source_mode", String(32), nullable=False, default="HTTP_LIVE"),
+    Column("delta_core_1m", Float, nullable=False, default=0.0),
+    Column("delta_air_1m", Float, nullable=False, default=0.0),
+    Column("rolling_slope_5m", Float, nullable=False, default=0.0),
+    Column("z_score_15m", Float, nullable=False, default=0.0),
+    Column("air_core_spread_c", Float, nullable=False, default=0.0),
+    Column("anomaly_type", String(48), nullable=False, default="NONE"),
+    Column("tor_minutes_deducted", Float, nullable=False, default=0.0),
+    Column("vibration_rms_g", Float, nullable=False, default=0.2),
+    Column("max_tilt_deg", Float, nullable=False, default=0.0),
+    Column("speed_kmh", Float, nullable=False, default=42.0),
+    Column("ambient_c", Float, nullable=False, default=32.0),
+    Column("comm_link", String(32), nullable=False, default="4G"),
 )
 Index("idx_telemetry_batch_ts", telemetry_logs.c.batch_id, telemetry_logs.c.timestamp, telemetry_logs.c.id)
 
@@ -85,6 +98,15 @@ batch_status = Table(
     Column("max_gap_minutes", Float, nullable=False, default=0.0),
     Column("latest_packet_timestamp", String(64), nullable=True),
     Column("updated_at", String(64), nullable=False),
+    Column("tor_budget_minutes", Float, nullable=False, default=0.0),
+    Column("tor_consumed_minutes", Float, nullable=False, default=0.0),
+    Column("tor_clock_started_utc", String(64), nullable=True),
+    Column("projected_expiry_utc", String(64), nullable=True),
+    Column("freeze_locked", Boolean, nullable=False, default=False),
+    Column("ceiling_breached", Boolean, nullable=False, default=False),
+    Column("agitation_locked", Boolean, nullable=False, default=False),
+    Column("tamper_flag_count", Integer, nullable=False, default=0),
+    Column("usability_verdict", String(48), nullable=False, default="OPTIMAL_COLD_CHAIN"),
 )
 
 alerts_log = Table(
@@ -128,8 +150,59 @@ batches_manifest = Table(
     Column("destination", String(64), nullable=False, default="Cuttack"),
     Column("sensor_id", String(64), nullable=False, default="SENS-CORE-01"),
     Column("frontend_tier", String(48), nullable=True),
+    Column("lot_number", String(64), nullable=True),
+    Column("carton_qr_code", String(128), nullable=True),
+    Column("formulation_brand", String(128), nullable=True),
     Column("created_at", String(64), nullable=False),
 )
+Index("idx_manifest_lot_number", batches_manifest.c.lot_number)
+
+drugs_catalog = Table(
+    "drugs_catalog",
+    metadata,
+    Column("drug_id", String(64), primary_key=True),
+    Column("display_name", String(128), nullable=False),
+    Column("brand_ref", String(128), nullable=False),
+    Column("nominal_min_c", Float, nullable=False, default=2.0),
+    Column("nominal_max_c", Float, nullable=False, default=8.0),
+    Column("hard_freeze_lockout_c", Float, nullable=False, default=0.0),
+    Column("tor_policy", String(48), nullable=False),
+    Column("tor_max_c", Float, nullable=False),
+    Column("ceiling_lockout_c", Float, nullable=False),
+    Column("tor_budget_minutes", Float, nullable=False, default=0.0),
+    Column("allow_re_refrigeration", Boolean, nullable=False, default=True),
+    Column("requires_formulation_check", Boolean, nullable=False, default=False),
+    Column("shake_sensitive", Boolean, nullable=False, default=True),
+    Column("light_sensitive", Boolean, nullable=False, default=True),
+    Column("agitation_shock_limit_g", Float, nullable=False, default=4.0),
+    Column("agitation_rms_limit_g", Float, nullable=False, default=1.2),
+    Column("max_tilt_deg", Float, nullable=False, default=45.0),
+    Column("max_lux", Float, nullable=False, default=500.0),
+    Column("label_reference_note", Text, nullable=False, default=""),
+    Column("is_custom_formulation", Boolean, nullable=False, default=False),
+)
+
+excursion_segments = Table(
+    "excursion_segments",
+    metadata,
+    Column("segment_id", Integer, primary_key=True, autoincrement=True),
+    Column("batch_id", String(64), nullable=False),
+    Column("segment_type", String(48), nullable=False),
+    Column("severity", String(24), nullable=False),
+    Column("start_ts_utc", String(64), nullable=False),
+    Column("end_ts_utc", String(64), nullable=False),
+    Column("duration_minutes", Float, nullable=False, default=1.0),
+    Column("start_temp_c", Float, nullable=False),
+    Column("peak_temp_c", Float, nullable=False),
+    Column("min_temp_c", Float, nullable=False),
+    Column("max_rate_c_per_min", Float, nullable=False, default=0.0),
+    Column("peak_shock_g", Float, nullable=False, default=0.0),
+    Column("tor_minutes_deducted", Float, nullable=False, default=0.0),
+    Column("summary_reason", Text, nullable=False, default=""),
+    Column("chart_color_hex", String(16), nullable=False, default="#D97706"),
+    Column("is_active", Boolean, nullable=False, default=True),
+)
+Index("idx_segments_batch_start", excursion_segments.c.batch_id, excursion_segments.c.start_ts_utc)
 
 cold_rooms_directory = Table(
     "cold_rooms_directory",
@@ -258,6 +331,20 @@ def _ensure_migrations(engine: Engine) -> None:
                 conn.execute(text("ALTER TABLE batch_status ADD COLUMN max_gap_minutes FLOAT NOT NULL DEFAULT 0.0"))
             if "active_scenario" not in cols:
                 conn.execute(text("ALTER TABLE batch_status ADD COLUMN active_scenario VARCHAR(32) NOT NULL DEFAULT 'reset'"))
+            bs_additions = {
+                "tor_budget_minutes": "FLOAT NOT NULL DEFAULT 0.0",
+                "tor_consumed_minutes": "FLOAT NOT NULL DEFAULT 0.0",
+                "tor_clock_started_utc": "VARCHAR(64)",
+                "projected_expiry_utc": "VARCHAR(64)",
+                "freeze_locked": "BOOLEAN NOT NULL DEFAULT FALSE",
+                "ceiling_breached": "BOOLEAN NOT NULL DEFAULT FALSE",
+                "agitation_locked": "BOOLEAN NOT NULL DEFAULT FALSE",
+                "tamper_flag_count": "INTEGER NOT NULL DEFAULT 0",
+                "usability_verdict": "VARCHAR(48) NOT NULL DEFAULT 'OPTIMAL_COLD_CHAIN'",
+            }
+            for col_name, col_def in bs_additions.items():
+                if col_name not in cols:
+                    conn.execute(text(f"ALTER TABLE batch_status ADD COLUMN {col_name} {col_def}"))
 
     if inspector.has_table("batches_manifest"):
         m_cols = {c["name"] for c in inspector.get_columns("batches_manifest")}
@@ -268,6 +355,13 @@ def _ensure_migrations(engine: Engine) -> None:
                 conn.execute(text("ALTER TABLE batches_manifest ADD COLUMN sensor_id VARCHAR(64) NOT NULL DEFAULT 'SENS-CORE-01'"))
             if "frontend_tier" not in m_cols:
                 conn.execute(text("ALTER TABLE batches_manifest ADD COLUMN frontend_tier VARCHAR(48)"))
+            if "lot_number" not in m_cols:
+                conn.execute(text("ALTER TABLE batches_manifest ADD COLUMN lot_number VARCHAR(64)"))
+            if "carton_qr_code" not in m_cols:
+                conn.execute(text("ALTER TABLE batches_manifest ADD COLUMN carton_qr_code VARCHAR(128)"))
+            if "formulation_brand" not in m_cols:
+                conn.execute(text("ALTER TABLE batches_manifest ADD COLUMN formulation_brand VARCHAR(128)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS idx_manifest_lot_number ON batches_manifest(lot_number)"))
 
     if inspector.has_table("alerts_log"):
         a_cols = {c["name"] for c in inspector.get_columns("alerts_log")}
@@ -286,6 +380,18 @@ def _ensure_migrations(engine: Engine) -> None:
             "light_lux": "FLOAT NOT NULL DEFAULT 0.0",
             "is_valid_reading": "BOOLEAN NOT NULL DEFAULT TRUE",
             "source_mode": "VARCHAR(32) NOT NULL DEFAULT 'HTTP_LIVE'",
+            "delta_core_1m": "FLOAT NOT NULL DEFAULT 0.0",
+            "delta_air_1m": "FLOAT NOT NULL DEFAULT 0.0",
+            "rolling_slope_5m": "FLOAT NOT NULL DEFAULT 0.0",
+            "z_score_15m": "FLOAT NOT NULL DEFAULT 0.0",
+            "air_core_spread_c": "FLOAT NOT NULL DEFAULT 0.0",
+            "anomaly_type": "VARCHAR(48) NOT NULL DEFAULT 'NONE'",
+            "tor_minutes_deducted": "FLOAT NOT NULL DEFAULT 0.0",
+            "vibration_rms_g": "FLOAT NOT NULL DEFAULT 0.2",
+            "max_tilt_deg": "FLOAT NOT NULL DEFAULT 0.0",
+            "speed_kmh": "FLOAT NOT NULL DEFAULT 42.0",
+            "ambient_c": "FLOAT NOT NULL DEFAULT 32.0",
+            "comm_link": "VARCHAR(32) NOT NULL DEFAULT '4G'",
         }
         with engine.begin() as conn:
             for col_name, col_def in additions.items():
@@ -548,15 +654,267 @@ def query_gdp_rescue_nodes(
     return result
 
 
+def seed_drugs_catalog(engine: Engine) -> None:
+    """Idempotently seed the 6 exact clinical biologic stability profiles from live data.md."""
+    rows = [
+        {
+            "drug_id": "trastuzumab",
+            "display_name": "Trastuzumab (Herceptin / Biosimilars)",
+            "brand_ref": "Herceptin (default strict) / Trazimera (biosimilar)",
+            "nominal_min_c": 2.0,
+            "nominal_max_c": 8.0,
+            "hard_freeze_lockout_c": 0.0,
+            "tor_policy": "FORMULATION_DEPENDENT",
+            "tor_max_c": 8.0,
+            "ceiling_lockout_c": 8.0,
+            "tor_budget_minutes": 0.0,
+            "allow_re_refrigeration": False,
+            "requires_formulation_check": True,
+            "shake_sensitive": True,
+            "light_sensitive": True,
+            "agitation_shock_limit_g": 4.0,
+            "agitation_rms_limit_g": 1.2,
+            "max_tilt_deg": 45.0,
+            "max_lux": 500.0,
+            "label_reference_note": "Default strict 2–8°C fail-closed until specific manufacturer/biosimilar formulation is verified (e.g., Trazimera allows up to 30°C single period; Herceptin unopened requires manufacturer stability assessment).",
+            "is_custom_formulation": False,
+        },
+        {
+            "drug_id": "adalimumab",
+            "display_name": "Adalimumab (Humira)",
+            "brand_ref": "Humira / Biosimilars",
+            "nominal_min_c": 2.0,
+            "nominal_max_c": 8.0,
+            "hard_freeze_lockout_c": 0.0,
+            "tor_policy": "SINGLE_PERIOD_TOR",
+            "tor_max_c": 25.0,
+            "ceiling_lockout_c": 25.0,
+            "tor_budget_minutes": 20160.0,
+            "allow_re_refrigeration": False,
+            "requires_formulation_check": False,
+            "shake_sensitive": True,
+            "light_sensitive": True,
+            "agitation_shock_limit_g": 4.5,
+            "agitation_rms_limit_g": 1.5,
+            "max_tilt_deg": 45.0,
+            "max_lux": 500.0,
+            "label_reference_note": "Up to 25°C for 14 days (20,160 min) protected from light; single continuous period—cannot be reset by re-refrigeration.",
+            "is_custom_formulation": False,
+        },
+        {
+            "drug_id": "insulin_glargine",
+            "display_name": "Insulin Glargine (Lantus)",
+            "brand_ref": "Lantus",
+            "nominal_min_c": 2.0,
+            "nominal_max_c": 8.0,
+            "hard_freeze_lockout_c": 0.0,
+            "tor_policy": "CONDITIONAL_TOR",
+            "tor_max_c": 30.0,
+            "ceiling_lockout_c": 37.0,
+            "tor_budget_minutes": 40320.0,
+            "allow_re_refrigeration": True,
+            "requires_formulation_check": False,
+            "shake_sensitive": False,
+            "light_sensitive": True,
+            "agitation_shock_limit_g": 6.0,
+            "agitation_rms_limit_g": 2.5,
+            "max_tilt_deg": 60.0,
+            "max_lux": 500.0,
+            "label_reference_note": "Up to 30°C for 28 days (40,320 min) under specified unopened/in-use conditions; hard discard > 37.0°C or if frozen.",
+            "is_custom_formulation": False,
+        },
+        {
+            "drug_id": "bevacizumab",
+            "display_name": "Bevacizumab (Avastin)",
+            "brand_ref": "Avastin",
+            "nominal_min_c": 2.0,
+            "nominal_max_c": 8.0,
+            "hard_freeze_lockout_c": 0.0,
+            "tor_policy": "STRICT_NO_RT_ASSUMPTION",
+            "tor_max_c": 8.0,
+            "ceiling_lockout_c": 8.0,
+            "tor_budget_minutes": 0.0,
+            "allow_re_refrigeration": False,
+            "requires_formulation_check": False,
+            "shake_sensitive": True,
+            "light_sensitive": True,
+            "agitation_shock_limit_g": 4.0,
+            "agitation_rms_limit_g": 1.2,
+            "max_tilt_deg": 45.0,
+            "max_lux": 500.0,
+            "label_reference_note": "Strict 2–8°C; do not assume RT allowance for unopened vials. Any >8.0°C core excursion triggers QUARANTINE_HOLD + manufacturer stability query.",
+            "is_custom_formulation": False,
+        },
+        {
+            "drug_id": "rituximab",
+            "display_name": "Rituximab (Rituxan)",
+            "brand_ref": "Rituxan / Biosimilars",
+            "nominal_min_c": 2.0,
+            "nominal_max_c": 8.0,
+            "hard_freeze_lockout_c": 0.0,
+            "tor_policy": "STRICT_2_TO_8_UNOPENED",
+            "tor_max_c": 8.0,
+            "ceiling_lockout_c": 8.0,
+            "tor_budget_minutes": 0.0,
+            "allow_re_refrigeration": False,
+            "requires_formulation_check": False,
+            "shake_sensitive": True,
+            "light_sensitive": True,
+            "agitation_shock_limit_g": 3.5,
+            "agitation_rms_limit_g": 1.0,
+            "max_tilt_deg": 45.0,
+            "max_lux": 500.0,
+            "label_reference_note": "Maintain 2–8°C for unopened vials; high agitation/particulate aggregation risk on shock >3.5G or RMS >1.0G.",
+            "is_custom_formulation": False,
+        },
+        {
+            "drug_id": "pegfilgrastim",
+            "display_name": "Pegfilgrastim (Neulasta)",
+            "brand_ref": "Neulasta",
+            "nominal_min_c": 2.0,
+            "nominal_max_c": 8.0,
+            "hard_freeze_lockout_c": 0.0,
+            "tor_policy": "CUMULATIVE_TOR",
+            "tor_max_c": 25.0,
+            "ceiling_lockout_c": 25.0,
+            "tor_budget_minutes": 2880.0,
+            "allow_re_refrigeration": True,
+            "requires_formulation_check": False,
+            "shake_sensitive": True,
+            "light_sensitive": True,
+            "agitation_shock_limit_g": 4.0,
+            "agitation_rms_limit_g": 1.2,
+            "max_tilt_deg": 45.0,
+            "max_lux": 500.0,
+            "label_reference_note": "Cumulative room-temp budget of 48 hours (2,880 min) at <= 25.0°C; discard if >48h at RT or >25°C. Do not shake.",
+            "is_custom_formulation": False,
+        },
+    ]
+    insert_fn = pg_insert if engine.dialect.name == "postgresql" else sqlite_insert
+    with engine.begin() as conn:
+        for row in rows:
+            stmt = insert_fn(drugs_catalog).values(**row).on_conflict_do_nothing(index_elements=["drug_id"])
+            conn.execute(stmt)
+
+
+def list_drugs_catalog(session: Session) -> list[dict[str, Any]]:
+    """Return all biologic profiles in drugs_catalog ordered deterministically."""
+    rows = session.execute(select(drugs_catalog).order_by(drugs_catalog.c.drug_id.asc())).mappings().all()
+    return [dict(r) for r in rows]
+
+
+def get_drug_catalog_entry(session: Session, drug_id: str) -> dict[str, Any] | None:
+    """Lookup a drug profile by normalized drug_id or display name substring."""
+    cleaned = drug_id.strip().lower().replace(" ", "_")
+    alias_map = {
+        "trastuzumab": "trastuzumab",
+        "herceptin": "trastuzumab",
+        "adalimumab": "adalimumab",
+        "humira": "adalimumab",
+        "insulin_glargine": "insulin_glargine",
+        "lantus": "insulin_glargine",
+        "bevacizumab": "bevacizumab",
+        "avastin": "bevacizumab",
+        "rituximab": "rituximab",
+        "rituxan": "rituximab",
+        "pegfilgrastim": "pegfilgrastim",
+        "neulasta": "pegfilgrastim",
+    }
+    target_id = alias_map.get(cleaned, cleaned)
+    row = session.execute(
+        select(drugs_catalog).where(drugs_catalog.c.drug_id == target_id)
+    ).mappings().first()
+    return dict(row) if row else None
+
+
+def upsert_custom_formulation(session: Session, data: dict[str, Any]) -> dict[str, Any]:
+    """Insert or update a manufacturer/biosimilar formulation profile in drugs_catalog."""
+    dialect = session.bind.dialect.name if session.bind else "sqlite"
+    insert_fn = pg_insert if dialect == "postgresql" else sqlite_insert
+    payload = {
+        "drug_id": str(data["drug_id"]).strip().lower().replace(" ", "_"),
+        "display_name": str(data["display_name"]),
+        "brand_ref": str(data["brand_ref"]),
+        "nominal_min_c": float(data.get("nominal_min_c", 2.0)),
+        "nominal_max_c": float(data.get("nominal_max_c", 8.0)),
+        "hard_freeze_lockout_c": float(data.get("hard_freeze_lockout_c", 0.0)),
+        "tor_policy": str(data.get("tor_policy", "CUMULATIVE_TOR")),
+        "tor_max_c": float(data.get("tor_max_c", 25.0)),
+        "ceiling_lockout_c": float(data.get("ceiling_lockout_c", data.get("tor_max_c", 25.0))),
+        "tor_budget_minutes": float(data.get("tor_budget_minutes", 0.0)),
+        "allow_re_refrigeration": bool(data.get("allow_re_refrigeration", False)),
+        "requires_formulation_check": bool(data.get("requires_formulation_check", False)),
+        "shake_sensitive": bool(data.get("shake_sensitive", True)),
+        "light_sensitive": bool(data.get("light_sensitive", True)),
+        "agitation_shock_limit_g": float(data.get("agitation_shock_limit_g", 4.0)),
+        "agitation_rms_limit_g": float(data.get("agitation_rms_limit_g", 1.2)),
+        "max_tilt_deg": float(data.get("max_tilt_deg", 45.0)),
+        "max_lux": float(data.get("max_lux", 500.0)),
+        "label_reference_note": str(data.get("label_reference_note", "")),
+        "is_custom_formulation": True,
+    }
+    stmt = insert_fn(drugs_catalog).values(**payload).on_conflict_do_update(
+        index_elements=["drug_id"],
+        set_={k: v for k, v in payload.items() if k != "drug_id"},
+    )
+    session.execute(stmt)
+    return payload
+
+
+def replace_excursion_segments(
+    session: Session, batch_id: str, segments: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Replace materialized excursion_segments for a batch cleanly."""
+    session.execute(delete(excursion_segments).where(excursion_segments.c.batch_id == batch_id))
+    saved: list[dict[str, Any]] = []
+    for seg in segments:
+        row_payload = {
+            "batch_id": batch_id,
+            "segment_type": str(seg["segment_type"]),
+            "severity": str(seg["severity"]),
+            "start_ts_utc": str(seg["start_ts_utc"]),
+            "end_ts_utc": str(seg["end_ts_utc"]),
+            "duration_minutes": round(float(seg["duration_minutes"]), 2),
+            "start_temp_c": round(float(seg["start_temp_c"]), 3),
+            "peak_temp_c": round(float(seg["peak_temp_c"]), 3),
+            "min_temp_c": round(float(seg["min_temp_c"]), 3),
+            "max_rate_c_per_min": round(float(seg.get("max_rate_c_per_min", 0.0)), 3),
+            "peak_shock_g": round(float(seg.get("peak_shock_g", 0.0)), 2),
+            "tor_minutes_deducted": round(float(seg.get("tor_minutes_deducted", 0.0)), 2),
+            "summary_reason": str(seg.get("summary_reason", "")),
+            "chart_color_hex": str(seg.get("chart_color_hex", "#D97706")),
+            "is_active": bool(seg.get("is_active", False)),
+        }
+        res = session.execute(excursion_segments.insert().values(**row_payload))
+        row_payload["segment_id"] = res.inserted_primary_key[0] if res.inserted_primary_key else None
+        saved.append(row_payload)
+    return saved
+
+
+def get_excursion_segments(session: Session, batch_id: str) -> list[dict[str, Any]]:
+    """Return ordered excursion_segments for a shipment/batch."""
+    rows = session.execute(
+        select(excursion_segments)
+        .where(excursion_segments.c.batch_id == batch_id)
+        .order_by(excursion_segments.c.start_ts_utc.asc(), excursion_segments.c.segment_id.asc())
+    ).mappings().all()
+    return [dict(r) for r in rows]
+
+
+def _bootstrap_engine(engine: Engine) -> None:
+    metadata.create_all(engine)
+    _ensure_migrations(engine)
+    seed_sensors_registry(engine)
+    seed_cold_rooms_directory(engine)
+    seed_drugs_catalog(engine)
+
+
 def init_db(db_url: str | None = None) -> None:
     """Create all ALCOA+ tables if they do not exist (with dev SQLite fallback if Postgres is offline)."""
     url = db_url or get_database_url()
     try:
         engine = get_engine(url)
-        metadata.create_all(engine)
-        _ensure_migrations(engine)
-        seed_sensors_registry(engine)
-        seed_cold_rooms_directory(engine)
+        _bootstrap_engine(engine)
         if engine.dialect.name == "postgresql" and get_settings().env.lower() == "production":
             install_immutability_trigger(engine)
     except Exception:
@@ -564,11 +922,7 @@ def init_db(db_url: str | None = None) -> None:
             raise
         fallback_url = f"sqlite:///{(os.path.dirname(__file__) + '/coldchain.db').replace(chr(92), '/')}"
         os.environ["DATABASE_URL"] = fallback_url
-        engine = get_engine(fallback_url)
-        metadata.create_all(engine)
-        _ensure_migrations(engine)
-        seed_sensors_registry(engine)
-        seed_cold_rooms_directory(engine)
+        _bootstrap_engine(get_engine(fallback_url))
 
 
 def compute_record_hash(prev_hash: str, row_data: dict[str, Any]) -> str:
@@ -694,6 +1048,18 @@ def insert_telemetry_record(
         "light_lux": float(packet.get("light_lux", 0.0)),
         "is_valid_reading": bool(packet.get("is_valid_reading", True)),
         "source_mode": str(packet.get("source_mode") or "HTTP_LIVE"),
+        "delta_core_1m": round(float(packet.get("delta_core_1m", 0.0)), 3),
+        "delta_air_1m": round(float(packet.get("delta_air_1m", 0.0)), 3),
+        "rolling_slope_5m": round(float(packet.get("rolling_slope_5m", 0.0)), 3),
+        "z_score_15m": round(float(packet.get("z_score_15m", 0.0)), 3),
+        "air_core_spread_c": round(float(packet.get("air_core_spread_c", 0.0)), 3),
+        "anomaly_type": str(packet.get("anomaly_type") or "NONE"),
+        "tor_minutes_deducted": round(float(packet.get("tor_minutes_deducted", 0.0)), 3),
+        "vibration_rms_g": round(float(packet.get("vibration_rms_g", 0.2)), 3),
+        "max_tilt_deg": round(float(packet.get("max_tilt_deg", 0.0)), 2),
+        "speed_kmh": round(float(packet.get("speed_kmh", 42.0)), 2),
+        "ambient_c": round(float(packet.get("ambient_c", 32.0)), 2),
+        "comm_link": str(packet.get("comm_link") or "4G"),
     }
     record_hash = compute_record_hash(prev_hash, row_data)
 
@@ -806,6 +1172,15 @@ def upsert_batch_status(session: Session, status_data: dict[str, Any]) -> dict[s
         "max_gap_minutes": round(float(status_data.get("max_gap_minutes", 0.0)), 2),
         "latest_packet_timestamp": status_data.get("latest_packet_timestamp"),
         "updated_at": updated_at,
+        "tor_budget_minutes": round(float(status_data.get("tor_budget_minutes", 0.0)), 2),
+        "tor_consumed_minutes": round(float(status_data.get("tor_consumed_minutes", 0.0)), 2),
+        "tor_clock_started_utc": status_data.get("tor_clock_started_utc"),
+        "projected_expiry_utc": status_data.get("projected_expiry_utc"),
+        "freeze_locked": bool(status_data.get("freeze_locked", False)),
+        "ceiling_breached": bool(status_data.get("ceiling_breached", False)),
+        "agitation_locked": bool(status_data.get("agitation_locked", False)),
+        "tamper_flag_count": int(status_data.get("tamper_flag_count", 0)),
+        "usability_verdict": str(status_data.get("usability_verdict") or "OPTIMAL_COLD_CHAIN"),
     }
     dialect = session.bind.dialect.name if session.bind else "sqlite"
     insert_fn = pg_insert if dialect == "postgresql" else sqlite_insert
@@ -825,6 +1200,15 @@ def upsert_batch_status(session: Session, status_data: dict[str, Any]) -> dict[s
             "max_gap_minutes": stmt.excluded.max_gap_minutes,
             "latest_packet_timestamp": stmt.excluded.latest_packet_timestamp,
             "updated_at": stmt.excluded.updated_at,
+            "tor_budget_minutes": stmt.excluded.tor_budget_minutes,
+            "tor_consumed_minutes": stmt.excluded.tor_consumed_minutes,
+            "tor_clock_started_utc": stmt.excluded.tor_clock_started_utc,
+            "projected_expiry_utc": stmt.excluded.projected_expiry_utc,
+            "freeze_locked": stmt.excluded.freeze_locked,
+            "ceiling_breached": stmt.excluded.ceiling_breached,
+            "agitation_locked": stmt.excluded.agitation_locked,
+            "tamper_flag_count": stmt.excluded.tamper_flag_count,
+            "usability_verdict": stmt.excluded.usability_verdict,
         },
     )
     session.execute(stmt)
@@ -948,6 +1332,9 @@ def register_batch_manifest(
     corridor_id: str = "NH-16",
     sensor_id: str = "SENS-CORE-01",
     frontend_tier: str | None = None,
+    lot_number: str | None = None,
+    carton_qr_code: str | None = None,
+    formulation_brand: str | None = None,
 ) -> dict[str, Any]:
     """Register or update a pre-dispatch batch manifest."""
     created_at = datetime.now(timezone.utc).isoformat()
@@ -960,6 +1347,9 @@ def register_batch_manifest(
         "destination": destination,
         "sensor_id": sensor_id,
         "frontend_tier": frontend_tier,
+        "lot_number": lot_number or f"LOT-{batch_id}",
+        "carton_qr_code": carton_qr_code or f"QR-{batch_id}",
+        "formulation_brand": formulation_brand,
         "created_at": created_at,
     }
     dialect = session.bind.dialect.name if session.bind else "sqlite"
@@ -975,6 +1365,9 @@ def register_batch_manifest(
             "destination": stmt.excluded.destination,
             "sensor_id": stmt.excluded.sensor_id,
             "frontend_tier": stmt.excluded.frontend_tier,
+            "lot_number": stmt.excluded.lot_number,
+            "carton_qr_code": stmt.excluded.carton_qr_code,
+            "formulation_brand": stmt.excluded.formulation_brand,
         },
     )
     session.execute(stmt)
@@ -989,9 +1382,25 @@ def get_batch_manifest(session: Session, batch_id: str) -> dict[str, Any] | None
     return dict(row) if row else None
 
 
+def find_manifests_by_lot_or_id(session: Session, query: str) -> list[dict[str, Any]]:
+    """Lookup shipments matching either exact batch_id, lot_number, or carton_qr_code (case-insensitive)."""
+    cleaned_upper = query.strip().upper()
+    if not cleaned_upper:
+        return []
+    rows = session.execute(
+        select(batches_manifest).where(
+            (func.upper(batches_manifest.c.batch_id) == cleaned_upper)
+            | (func.upper(batches_manifest.c.lot_number) == cleaned_upper)
+            | (func.upper(batches_manifest.c.carton_qr_code) == cleaned_upper)
+        )
+    ).mappings().all()
+    return [dict(r) for r in rows]
+
+
 def reset_batch_data(session: Session, batch_id: str) -> None:
-    """Clear telemetry, status, and alerts for a batch (dev/demo only)."""
+    """Clear telemetry, segments, status, and alerts for a batch (dev/demo only)."""
     session.execute(delete(telemetry_logs).where(telemetry_logs.c.batch_id == batch_id))
+    session.execute(delete(excursion_segments).where(excursion_segments.c.batch_id == batch_id))
     session.execute(delete(batch_status).where(batch_status.c.batch_id == batch_id))
     session.execute(delete(alerts_log).where(alerts_log.c.batch_id == batch_id))
     session.execute(delete(qp_signoffs).where(qp_signoffs.c.batch_id == batch_id))

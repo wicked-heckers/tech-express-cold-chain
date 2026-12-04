@@ -358,7 +358,8 @@ export function HoldoverBarChart({
                 label={{
                   value: `${requiredHours}h Gate`,
                   position: 'insideTopLeft',
-                  dy: -6,
+                  dy: -16,
+                  dx: 4,
                   fill: '#DC2626',
                   fontSize: 11,
                   fontWeight: 700,

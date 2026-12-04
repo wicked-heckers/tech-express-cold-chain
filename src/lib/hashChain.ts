@@ -196,3 +196,17 @@ export function verifyHashChainLinkage(chain: AuditHashEntry[]): boolean {
 
   return true;
 }
+
+/**
+ * Converts a UTC ISO-8601 timestamp string into an Asia/Kolkata `HH:MM` label.
+ */
+export function utcIsoToIstHHMM(isoStr: string): string {
+  const ms = Date.parse(isoStr);
+  if (Number.isNaN(ms)) {
+    return isoStr.slice(11, 16);
+  }
+  const ist = new Date(ms + 5.5 * 3600 * 1000);
+  const hh = String(ist.getUTCHours()).padStart(2, '0');
+  const mm = String(ist.getUTCMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}

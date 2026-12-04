@@ -22,6 +22,7 @@ import {
 } from 'recharts';
 import { getUnitEconomicsData, getUnitEconomicsLive } from '../api/client';
 import type { UnitEconomicsResponse, UnitEconomicsTier } from '../api/types';
+import { MoveonEconomicsBento } from '../components/economics/MoveonEconomicsBento';
 import { cn } from '../lib/cn';
 
 const GLOBAL_TRACKER_BENCHMARK_COST = '₹6,000';
@@ -296,20 +297,23 @@ export function UnitEconomicsPage() {
       : '0.0';
 
   return (
-    <div className="space-y-5">
-      {/* Header Banner */}
-      <header className="flex flex-col gap-3 surface-card animate-rise p-5 lg:flex-row lg:items-center lg:justify-between">
+    <div className="space-y-6 pb-4">
+      {/* Moveon. Asymmetric 2x2 Bento Grid */}
+      <MoveonEconomicsBento />
+
+      {/* Header Banner for Detailed 4-Tier Governance */}
+      <header className="flex flex-col gap-3 glass-card animate-rise px-6 py-5 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <p className="text-[11px] font-mono font-semibold uppercase tracking-wider text-emerald-700">
+          <p className="text-[11px] font-mono font-bold uppercase tracking-wider text-indigo-600">
             Clinical &amp; Financial Governance
           </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-950">
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-slate-900">
             Unit Economics &amp; ROI
           </h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-[#059669]">
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200/80 bg-emerald-50/90 px-3.5 py-1.5 text-xs font-semibold text-[#059669]">
             <TrendingUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>
               Portfolio ROI:{' '}
@@ -318,7 +322,7 @@ export function UnitEconomicsPage() {
               </span>
             </span>
           </div>
-          <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-950 px-3 py-1.5 text-xs font-semibold text-white">
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-[#151B28] px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs">
             <ShieldCheck
               className="h-3.5 w-3.5 shrink-0 text-emerald-400"
               aria-hidden="true"
@@ -371,7 +375,7 @@ export function UnitEconomicsPage() {
       {/* 4-Tier Shipment Cost Switcher + Breakdown Panel */}
       <section
         aria-label="4-Tier Shipment Unit Economics"
-        className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs space-y-4"
+        className="glass-card p-5 sm:p-6 space-y-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -413,11 +417,11 @@ export function UnitEconomicsPage() {
                 onClick={() => setSelectedTierId(tier.tierId)}
                 onKeyDown={(event) => handleTabKeyDown(event, index)}
                 className={cn(
-                  'group flex flex-col justify-between rounded-xl border p-3.5 text-left transition-all',
-                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2',
+                  'group flex flex-col justify-between rounded-2xl border p-4 text-left transition-all',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:ring-offset-2',
                   isSelected
-                    ? 'border-slate-950 bg-slate-950 text-white shadow-sm ring-1 ring-slate-950'
-                    : 'border-slate-200 bg-slate-50/70 text-slate-900 hover:border-slate-300 hover:bg-white',
+                    ? 'border-[#151B28] bg-[#151B28] text-white shadow-md'
+                    : 'border-white/90 bg-white/70 text-slate-900 hover:bg-white shadow-2xs',
                 )}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -660,18 +664,18 @@ export function UnitEconomicsPage() {
       {/* Alert Fatigue Comparison Bar Chart */}
       <section
         aria-label="Alert Fatigue Comparison"
-        className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs space-y-4"
+        className="glass-card p-5 sm:p-6 space-y-4"
       >
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-start gap-2.5">
-            <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50">
-              <BarChart3 className="h-4 w-4 text-slate-800" aria-hidden="true" />
+            <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white bg-white/80 shadow-2xs">
+              <BarChart3 className="h-4 w-4 text-indigo-600" aria-hidden="true" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-slate-950">
+              <h2 className="text-sm font-bold text-slate-900">
                 Alert Fatigue Comparison (Monthly Operational Triage)
               </h2>
-              <p className="text-xs text-slate-600">
+              <p className="text-xs text-slate-500">
                 Suppression of transient evaporator air spikes via two-node
                 glycol-core enthalpy physics and Adaptive Conformal Inference.
               </p>
@@ -683,11 +687,11 @@ export function UnitEconomicsPage() {
             data-testid="alert-fatigue-callout"
             className="flex flex-wrap items-center gap-2"
           >
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-[#059669]">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200/80 bg-emerald-50/90 px-3 py-1 text-xs font-semibold text-[#059669]">
               <ArrowDownRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>{headerReductionPct}% alert fatigue reduction</span>
             </span>
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-900 tabular-telemetry">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-white bg-white/85 px-3 py-1 text-xs font-semibold text-slate-800 tabular-telemetry shadow-2xs">
               <Activity className="h-3.5 w-3.5 shrink-0 text-[#059669]" aria-hidden="true" />
               <span>{calloutQualityComparison}</span>
             </span>
@@ -696,7 +700,7 @@ export function UnitEconomicsPage() {
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 items-center">
           {/* Recharts Bar Chart */}
-          <div className="lg:col-span-7 rounded-lg border border-slate-200 bg-slate-50/40 p-3">
+          <div className="lg:col-span-7 rounded-2xl border border-white/90 bg-white/60 p-3">
             <ResponsiveContainer width="100%" height={260}>
               <BarChart
                 data={alertChartData}

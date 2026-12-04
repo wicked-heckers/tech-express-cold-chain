@@ -5,11 +5,11 @@ import type {
   Polygon,
 } from 'geojson';
 import type { StyleSpecification } from 'mapbox-gl';
-import type { CorridorId } from '../api/types';
+import type { CorridorId, PresetCorridorId } from '../api/types';
 
 /** Operational metadata and transit baselines for Eastern India biologic corridors. */
 export interface CorridorMetadata {
-  id: CorridorId;
+  id: PresetCorridorId;
   label: string;
   routeName: string;
   laneCode: string;
@@ -20,8 +20,8 @@ export interface CorridorMetadata {
   color: string;
 }
 
-/** Corridor metadata and transit time baselines keyed by `CorridorId`. */
-export const CORRIDOR_METADATA: Record<CorridorId, CorridorMetadata> = {
+/** Corridor metadata and transit time baselines keyed by `PresetCorridorId`. */
+export const CORRIDOR_METADATA: Record<PresetCorridorId, CorridorMetadata> = {
   'NH-16': {
     id: 'NH-16',
     label: 'NH-16 Coastal (Kolkata → Bhubaneswar → Berhampur)',

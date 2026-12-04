@@ -51,6 +51,7 @@ def generate_alcoa_pdf(
     dossier: dict[str, Any],
     rows: list[dict[str, Any]],
     bs: dict[str, Any] | None = None,
+    highlighted_segments: list[dict[str, Any]] | None = None,
 ) -> tuple[bytes, str]:
     """Build deterministic-structure in-memory ALCOA+ ReportLab PDF and return (bytes, sha256)."""
     buf = io.BytesIO()
@@ -169,6 +170,38 @@ def generate_alcoa_pdf(
     story.append(Paragraph("3. Vector Temperature Trace (2-8 C Safe Envelope)", section_style))
     story.append(_build_temp_plot(rows))
     story.append(Spacer(1, 6))
+
+    segments = highlighted_segments if highlighted_segments is not None else (dossier.get("highlightedSegments") or [])
+    if segments:
+        story.append(Paragraph("3b. Highlighted Temperature Spikes & Change Events", section_style))
+        seg_rows: list[list[Any]] = [
+            ["Window (UTC)", "Event Type", "Severity", "Dur (m)", "Core / Rate", "TOR Burned"],
+        ]
+        for seg in segments[:18]:
+            win = f"{str(seg.get('start_ts_utc', ''))[11:16]} - {str(seg.get('end_ts_utc', ''))[11:16]}"
+            seg_rows.append(
+                [
+                    win,
+                    Paragraph(xml_escape(str(seg.get("segment_type", ""))), cell_style),
+                    str(seg.get("severity", "")),
+                    f"{float(seg.get('duration_minutes', 0.0)):.1f}",
+                    f"{float(seg.get('min_temp_c', 0.0)):.1f}..{float(seg.get('peak_temp_c', 0.0)):.1f} C",
+                    f"{float(seg.get('tor_minutes_deducted', 0.0)):.1f} m",
+                ]
+            )
+        seg_table = Table(seg_rows, colWidths=[72, 130, 68, 45, 100, 65])
+        seg_table.setStyle(
+            TableStyle(
+                [
+                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e293b")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("FONTSIZE", (0, 0), (-1, -1), 7.5),
+                    ("PADDING", (0, 0), (-1, -1), 3.5),
+                ]
+            )
+        )
+        story.extend([seg_table, Spacer(1, 6)])
 
     story.append(Paragraph("4. Cryptographic SHA-256 Chain & QA/QP E-Signature", section_style))
     chain_entries = dossier.get("hashChain") or []

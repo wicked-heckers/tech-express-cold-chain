@@ -1,8 +1,10 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import Map, { Layer, Marker, NavigationControl, Source } from 'react-map-gl/mapbox';
 import { Navigation } from 'lucide-react';
 import { OFFLINE_MAP_STYLE } from '../../data/corridors';
+
+const PLACEHOLDER_MAPBOX_TOKEN = 'pk.your_mapbox_public_token_here';
 
 interface RoutePreviewMapProps {
   originLabel: string;
@@ -23,8 +25,25 @@ export function RoutePreviewMap({
   routeDistanceKm,
   routingSource,
 }: RoutePreviewMapProps) {
-  const token = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined;
-  const hasCoords = Boolean(originCoords && destCoords);
+  const rawToken = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined;
+  const token =
+    rawToken && rawToken.trim().length > 0 && rawToken.trim() !== PLACEHOLDER_MAPBOX_TOKEN
+      ? rawToken.trim()
+      : undefined;
+  const [mapErrored, setMapErrored] = useState(false);
+
+  useEffect(() => {
+    setMapErrored(false);
+  }, [token]);
+
+  const hasCoords = Boolean(
+    originCoords &&
+      destCoords &&
+      Number.isFinite(originCoords[0]) &&
+      Number.isFinite(originCoords[1]) &&
+      Number.isFinite(destCoords[0]) &&
+      Number.isFinite(destCoords[1]),
+  );
   const lineCoords = useMemo<[number, number][]>(() => {
     if (routeGeometry && routeGeometry.length >= 2) {
       return routeGeometry;
@@ -73,15 +92,16 @@ export function RoutePreviewMap({
     return null;
   }
 
-  const mapStyle = token
-    ? 'mapbox://styles/mapbox/streets-v12'
-    : OFFLINE_MAP_STYLE;
+  const mapStyle =
+    token && !mapErrored
+      ? 'mapbox://styles/mapbox/streets-v12'
+      : OFFLINE_MAP_STYLE;
 
   return (
     <div className="rounded-xl border-2 border-slate-200 bg-white overflow-hidden shadow-sm">
       <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-2.5">
         <div className="flex items-center gap-2">
-          <Navigation className="h-4 w-4 text-emerald-700" />
+          <Navigation className="h-4 w-4 text-emerald-700" aria-hidden="true" />
           <span className="text-xs font-black uppercase tracking-wider text-slate-900">
             Live Road Route: {originLabel} → {destinationLabel}
           </span>
@@ -99,9 +119,10 @@ export function RoutePreviewMap({
       <div className="relative h-64 w-full">
         <Map
           key={`${originCoords?.[0]},${originCoords?.[1]}-${destCoords?.[0]},${destCoords?.[1]}`}
-          mapboxAccessToken={token || undefined}
+          mapboxAccessToken={token}
           initialViewState={viewState}
           mapStyle={mapStyle as never}
+          onError={() => setMapErrored(true)}
           style={{ width: '100%', height: '100%' }}
         >
           <NavigationControl position="top-right" />

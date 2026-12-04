@@ -4,12 +4,12 @@
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
-  --color-canvas: #f4f6f9;
-  --color-shell: #0b0f17;
-  --color-accent: #f97316;
-  --color-safe: #059669;
-  --color-warning: #d97706;
-  --color-lockout: #dc2626;
+  --color-canvas: #e9eef5;
+  --color-shell: #151b28;
+  --color-accent: #6366f1;
+  --color-safe: #10b981;
+  --color-warning: #f59e0b;
+  --color-lockout: #ef4444;
 }
 
 @layer base {
@@ -21,7 +21,10 @@
 
   body {
     font-family: var(--font-sans);
-    background-color: var(--color-canvas);
+    background:
+      radial-gradient(1100px 620px at 18% -8%, rgb(255 255 255 / 0.88), transparent 62%),
+      radial-gradient(900px 520px at 86% 6%, rgb(224 231 255 / 0.55), transparent 58%),
+      linear-gradient(160deg, #edf2f8 0%, #e4eaf2 52%, #e9eef5 100%);
     color: #0f172a;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -77,24 +80,109 @@
   }
 }
 
+@keyframes signalPulse {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.75;
+  }
+  70% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+}
+
+@keyframes gentleFloat {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
 @layer utilities {
   .tabular-telemetry {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
 
+  .glass-card {
+    background: linear-gradient(
+      145deg,
+      rgb(255 255 255 / 0.84) 0%,
+      rgb(255 255 255 / 0.66) 100%
+    );
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-radius: 1.5rem;
+    border: 1px solid rgb(255 255 255 / 0.9);
+    box-shadow:
+      0 20px 44px -22px rgb(30 41 59 / 0.16),
+      0 4px 14px -4px rgb(30 41 59 / 0.05),
+      inset 0 1px 0 rgb(255 255 255 / 0.8);
+  }
+
+  .glass-card-interactive {
+    background: linear-gradient(
+      145deg,
+      rgb(255 255 255 / 0.86) 0%,
+      rgb(255 255 255 / 0.68) 100%
+    );
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-radius: 1.5rem;
+    border: 1px solid rgb(255 255 255 / 0.92);
+    box-shadow:
+      0 18px 40px -20px rgb(30 41 59 / 0.14),
+      0 4px 12px -4px rgb(30 41 59 / 0.05),
+      inset 0 1px 0 rgb(255 255 255 / 0.85);
+    transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1),
+      border-color 220ms ease;
+  }
+
+  .glass-card-interactive:hover {
+    transform: translateY(-2px);
+    box-shadow:
+      0 26px 52px -22px rgb(30 41 59 / 0.2),
+      0 8px 20px -6px rgb(30 41 59 / 0.08);
+  }
+
   .surface-card {
-    background-color: #ffffff;
-    border-radius: 1rem;
-    border: 1px solid rgb(226 232 240 / 0.78);
-    box-shadow: 0 2px 14px -4px rgb(15 23 42 / 0.06);
+    background: linear-gradient(
+      145deg,
+      rgb(255 255 255 / 0.84) 0%,
+      rgb(255 255 255 / 0.66) 100%
+    );
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-radius: 1.5rem;
+    border: 1px solid rgb(255 255 255 / 0.9);
+    box-shadow:
+      0 20px 44px -22px rgb(30 41 59 / 0.16),
+      0 4px 14px -4px rgb(30 41 59 / 0.05),
+      inset 0 1px 0 rgb(255 255 255 / 0.8);
   }
 
   .surface-card-interactive {
-    background-color: #ffffff;
-    border-radius: 1rem;
-    border: 1px solid rgb(226 232 240 / 0.78);
-    box-shadow: 0 2px 14px -4px rgb(15 23 42 / 0.06);
+    background: linear-gradient(
+      145deg,
+      rgb(255 255 255 / 0.86) 0%,
+      rgb(255 255 255 / 0.68) 100%
+    );
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-radius: 1.5rem;
+    border: 1px solid rgb(255 255 255 / 0.92);
+    box-shadow:
+      0 18px 40px -20px rgb(30 41 59 / 0.14),
+      0 4px 12px -4px rgb(30 41 59 / 0.05),
+      inset 0 1px 0 rgb(255 255 255 / 0.85);
     transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1),
       box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1),
       border-color 220ms ease;
@@ -102,7 +190,17 @@
 
   .surface-card-interactive:hover {
     transform: translateY(-2px);
-    box-shadow: 0 12px 28px -10px rgb(15 23 42 / 0.11);
+    box-shadow:
+      0 26px 52px -22px rgb(30 41 59 / 0.2),
+      0 8px 20px -6px rgb(30 41 59 / 0.08);
+  }
+
+  .animate-signal-pulse {
+    animation: signalPulse 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  }
+
+  .animate-gentle-float {
+    animation: gentleFloat 5s ease-in-out infinite;
   }
 
   .animate-rise {

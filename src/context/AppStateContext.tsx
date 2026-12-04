@@ -267,6 +267,16 @@ export function AppStateProvider({
     setToast(null);
   }, []);
 
+  useEffect(() => {
+    if (!toast) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setToast((current) => (current?.id === toast.id ? null : current));
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
   const refreshNetworkState = useCallback(async () => {
     const seq = refreshSeqRef.current + 1;
     refreshSeqRef.current = seq;

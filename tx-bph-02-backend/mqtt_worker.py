@@ -22,10 +22,20 @@ def _extract_batch_from_topic(topic: str) -> str | None:
 
 def handle_mqtt_message(topic: str, payload_bytes: bytes) -> dict[str, Any]:
     """Parse an edge MQTT telemetry payload and process via the canonical ingestion pipeline."""
+    from api_v1 import V1TelemetryIngestIn, ingest_v1_telemetry_sync
     from main import TelemetryPacket, _process_packet_sync, publish_ws_sync
 
     data = json.loads(payload_bytes.decode("utf-8"))
     topic_batch = _extract_batch_from_topic(topic)
+
+    # Support rich v1 1-minute hardware JSON payloads (temps/electrical/imu/gps/comms)
+    if isinstance(data, dict) and ("temps" in data or "temp_core_c" in data or "shipment_id" in data):
+        if topic_batch and not data.get("shipment_id"):
+            data["shipment_id"] = topic_batch
+        data.setdefault("source_mode", "MQTT_LIVE")
+        v1_pkt = V1TelemetryIngestIn(**data)
+        return ingest_v1_telemetry_sync(v1_pkt)
+
     if topic_batch and not data.get("batch_id"):
         data["batch_id"] = topic_batch
     data.setdefault("source_mode", "MQTT_LIVE")

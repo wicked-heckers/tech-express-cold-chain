@@ -92,46 +92,46 @@ function getStressButtonClass(
   isDisabled: boolean,
 ): string {
   const base =
-    'inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900';
+    'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-semibold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500';
 
   if (isDisabled) {
-    return cn(base, 'cursor-not-allowed opacity-60 border-slate-200 bg-slate-100 text-slate-500');
+    return cn(base, 'cursor-not-allowed opacity-60 border-white bg-white/50 text-slate-400');
   }
 
   if (isActive) {
     if (btn.tone === 'crimson') {
       return cn(
         base,
-        'border-[#DC2626] bg-[#DC2626] text-white shadow-xs ring-2 ring-red-200',
+        'border-rose-500 bg-rose-500 text-white shadow-sm ring-2 ring-rose-200',
       );
     }
     if (btn.tone === 'amber') {
       return cn(
         base,
-        'border-[#D97706] bg-[#D97706] text-white shadow-xs ring-2 ring-amber-200',
+        'border-amber-500 bg-amber-500 text-white shadow-sm ring-2 ring-amber-200',
       );
     }
     return cn(
       base,
-      'border-[#059669] bg-[#059669] text-white shadow-xs ring-2 ring-emerald-200',
+      'border-emerald-500 bg-emerald-500 text-white shadow-sm ring-2 ring-emerald-200',
     );
   }
 
   if (btn.tone === 'crimson') {
     return cn(
       base,
-      'border-red-200 bg-red-50/70 text-[#DC2626] hover:border-red-300 hover:bg-red-100/80',
+      'border-rose-200/80 bg-rose-50/75 text-rose-700 hover:border-rose-300 hover:bg-rose-100/80',
     );
   }
   if (btn.tone === 'amber') {
     return cn(
       base,
-      'border-amber-200 bg-amber-50/70 text-amber-900 hover:border-amber-300 hover:bg-amber-100/80',
+      'border-amber-200/80 bg-amber-50/75 text-amber-800 hover:border-amber-300 hover:bg-amber-100/80',
     );
   }
   return cn(
     base,
-    'border-slate-300 bg-white text-slate-800 hover:border-slate-400 hover:bg-slate-50',
+    'border-white bg-white/85 text-slate-800 hover:bg-white shadow-2xs',
   );
 }
 
@@ -387,13 +387,13 @@ export function ShipmentSimulatorPage() {
               className="flex flex-wrap items-center gap-2 text-xs text-slate-500"
               title={`${biologicProfile.biologicClass} • Freeze Lockout ${biologicProfile.freezeLockoutLabel}`}
             >
-              <span className="tabular-telemetry rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-semibold text-white">
+              <span className="tabular-telemetry rounded-full bg-[#151B28] px-2.5 py-0.5 text-[11px] font-semibold text-white">
                 {detail.summary.id}
               </span>
-              <span className="tabular-telemetry rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+              <span className="tabular-telemetry rounded-full bg-white/80 border border-white px-2.5 py-0.5 text-[11px] font-medium text-slate-700 shadow-2xs">
                 {detail.summary.lotId}
               </span>
-              <span className="tabular-telemetry rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+              <span className="tabular-telemetry rounded-full bg-white/80 border border-white px-2.5 py-0.5 text-[11px] font-medium text-slate-700 shadow-2xs">
                 {detail.summary.corridorId}
               </span>
               <span className="tabular-telemetry text-[11px] text-slate-400">
@@ -403,7 +403,7 @@ export function ShipmentSimulatorPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-1.5 text-right">
+            <div className="rounded-2xl bg-white/80 backdrop-blur-md border border-white px-3.5 py-1.5 text-right shadow-2xs">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                 Cooling Left vs. Trip
               </div>
@@ -851,7 +851,7 @@ export function ShipmentSimulatorPage() {
             <div
               role="tablist"
               aria-label="Driver alert language"
-              className="mt-3 flex items-center gap-1.5 border-b border-slate-100 pb-2"
+              className="mt-3 inline-flex items-center gap-1 rounded-full bg-white/60 border border-white p-1"
             >
               {DRIVER_LANGUAGES.map((lang, index) => {
                 const selected = selectedLang === lang.key;
@@ -870,10 +870,10 @@ export function ShipmentSimulatorPage() {
                     onKeyDown={(event) => handleLangTabKeyDown(event, index)}
                     onClick={() => setSelectedLang(lang.key)}
                     className={cn(
-                      'rounded-lg px-3 py-1 text-xs font-semibold transition-all',
+                      'rounded-full px-3.5 py-1 text-xs font-semibold transition-all',
                       selected
-                        ? 'bg-[#0B0F17] text-white shadow-xs'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200',
+                        ? 'bg-[#151B28] text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-white/80 hover:text-slate-900',
                     )}
                   >
                     {lang.label}
@@ -886,7 +886,7 @@ export function ShipmentSimulatorPage() {
               role="tabpanel"
               id={`driver-panel-${selectedLang}`}
               aria-labelledby={`driver-tab-${selectedLang}`}
-              className="mt-3 rounded-xl border border-slate-200/80 bg-slate-50/80 p-3.5 text-sm font-medium leading-relaxed text-slate-900"
+              className="mt-3 rounded-2xl border border-white bg-white/75 p-3.5 text-sm font-medium leading-relaxed text-slate-900 shadow-2xs"
             >
               {detail.driverAlert.messages[selectedLang]}
             </div>
@@ -897,12 +897,12 @@ export function ShipmentSimulatorPage() {
         <div className="flex flex-col justify-between gap-4 lg:col-span-6">
           <AciCoverageChart aci={detail.aci} />
 
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#0B0F17] px-5 py-4 text-white shadow-md">
+          <div className="glass-card flex flex-wrap items-center justify-between gap-3 px-5 py-4">
             <div>
-              <div className="text-xs font-bold tracking-tight text-white">
+              <div className="text-xs font-extrabold tracking-tight text-slate-900">
                 Ready for Quality Review?
               </div>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-slate-500">
                 Send {detail.summary.id} to human QA sign-off &amp; audit trail.
               </p>
             </div>
@@ -910,7 +910,7 @@ export function ShipmentSimulatorPage() {
             <button
               type="button"
               onClick={handleEscalateToQa}
-              className="inline-flex items-center gap-2 rounded-xl bg-orange-500 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition-all duration-200 hover:bg-orange-400 hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-400"
+              className="inline-flex items-center gap-2 rounded-full bg-[#151B28] px-5 py-2.5 text-xs font-bold text-white shadow-sm transition-all duration-200 hover:bg-slate-800 hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500"
             >
               Open QA Quarantine Dossier →
             </button>

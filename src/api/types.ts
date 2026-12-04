@@ -17,8 +17,11 @@ export type AppMode = 'LIVE' | 'REPLAY';
 /** Operational risk status for an active cold-chain shipment. */
 export type ShipmentStatus = 'SAFE' | 'WARNING' | 'LOCKED';
 
-/** Supported Eastern India biologic transit highway corridors. */
-export type CorridorId = 'NH-16' | 'NH-19' | 'NH-12-27';
+/** Preset Eastern India biologic transit highway corridors. */
+export type PresetCorridorId = 'NH-16' | 'NH-19' | 'NH-12-27';
+
+/** Supported highway corridors or custom global origin -> destination route. */
+export type CorridorId = PresetCorridorId | 'CUSTOM';
 
 /** Supported biologic product identifiers in the molecule state machine. */
 export type BiologicId =
@@ -100,6 +103,8 @@ export interface PreDispatchRequest {
   nablValid: boolean;
   originName?: string;
   destinationName?: string;
+  originCoords?: [number, number];
+  destCoords?: [number, number];
 }
 
 /** Comparison row contrasting ISTA 7D (35°C) vs. Eastern India van (52°C) holdover. */
@@ -115,6 +120,7 @@ export interface HoldoverComparisonRow {
 export interface RouteWeatherSummary {
   peakAmbientC: number;
   shortwaveIrradianceWm2: number;
+  peakHumidityPct?: number;
   imdAlertFlag: string | null;
   corridorLabel: string;
 }
@@ -139,9 +145,14 @@ export interface PreDispatchEvaluation {
   originCoords?: [number, number];
   destCoords?: [number, number];
   routeGeometry?: [number, number][];
+  holdoverComparison: HoldoverComparisonRow[];
+  quantileP10C?: number;
+  quantileP50C?: number;
+  quantileP90C?: number;
+  cqrQHat?: number;
   conformalIntervalC?: [number, number];
   cqrDecision?: string;
-  holdoverComparison: HoldoverComparisonRow[];
+  cqrMitigations?: string[];
 }
 
 /** Payload for dispatching a cleared shipment onto the live control tower. */
@@ -159,6 +170,12 @@ export interface TelemetryPoint {
   glycolCoreC: number;
   rearDoorZoneC: number;
   roofSolAirC: number;
+  deltaCore1m?: number;
+  rollingSlope5m?: number;
+  ctAmps?: number;
+  peakShockG?: number;
+  anomalyType?: string;
+  commLink?: string;
 }
 
 /** Anti-tamper hardware signals, physics residual, flash sync, and TOR ledger. */
@@ -392,5 +409,199 @@ export interface ShipmentRescueNodesResponse {
     coordinates: [number, number];
     radius_km: number;
     captured_at_utc: string;
+  };
+}
+
+/** Biologic stability profile stored in drugs_catalog (/api/v1/drugs). */
+export interface DrugCatalogEntry {
+  drug_id: string;
+  display_name: string;
+  brand_ref: string;
+  nominal_min_c: number;
+  nominal_max_c: number;
+  hard_freeze_lockout_c: number;
+  tor_policy: string;
+  tor_max_c: number;
+  ceiling_lockout_c: number;
+  tor_budget_minutes: number;
+  allow_re_refrigeration: boolean;
+  requires_formulation_check: boolean;
+  shake_sensitive: boolean;
+  light_sensitive: boolean;
+  agitation_shock_limit_g: number;
+  agitation_rms_limit_g: number;
+  max_tilt_deg: number;
+  max_lux: number;
+  label_reference_note: string;
+  is_custom_formulation: boolean;
+}
+
+/** Contiguous merged spike/change window for Recharts <ReferenceArea> highlighting. */
+export interface ExcursionSegment {
+  segment_id?: number | null;
+  batch_id?: string;
+  segment_type: string;
+  severity: 'INFO' | 'INFO_SUPPRESSED' | 'WARNING' | 'CRITICAL' | string;
+  start_ts_utc: string;
+  end_ts_utc: string;
+  start_time_label_ist?: string;
+  end_time_label_ist?: string;
+  duration_minutes: number;
+  start_temp_c: number;
+  peak_temp_c: number;
+  min_temp_c: number;
+  max_rate_c_per_min: number;
+  peak_shock_g: number;
+  tor_minutes_deducted: number;
+  summary_reason: string;
+  chart_color_hex: string;
+  is_active: boolean;
+}
+
+/** Single 1-minute telemetry point with spike/slope metrics. */
+export interface Telemetry1mPoint {
+  id?: number | null;
+  timestamp: string;
+  time_label: string;
+  temp_core_c: number;
+  temp_air_c: number;
+  temp_rear_c: number;
+  ambient_c: number;
+  ct_amps: number;
+  door_open: boolean;
+  light_lux: number;
+  peak_shock_g: number;
+  vibration_rms_g: number;
+  max_tilt_deg: number;
+  delta_core_1m: number;
+  delta_air_1m: number;
+  rolling_slope_5m: number;
+  z_score_15m: number;
+  anomaly_type: string;
+  anomaly_reason: string;
+  tor_minutes_deducted: number;
+  comm_link: string;
+  is_backfilled: boolean;
+  is_valid_reading: boolean;
+}
+
+export interface LifeExpectancySummary {
+  tor_budget_minutes: number;
+  tor_consumed_minutes: number;
+  tor_remaining_minutes: number;
+  pct_remaining: number;
+  projected_exhaustion_minutes: number | null;
+  tor_clock_started_utc: string | null;
+  projected_expiry_utc: string | null;
+  total_monitored_minutes: number;
+  nominal_compliance_pct: number;
+  freeze_locked: boolean;
+  ceiling_breached: boolean;
+  agitation_locked: boolean;
+  usability_verdict: string;
+  life_expectancy_status: string;
+  policy_badge: string;
+  warning_banner: string | null;
+}
+
+export interface MktVsEngineComparator {
+  usp_mkt_c: number;
+  mkt_verdict: 'PASS' | 'FAIL' | string;
+  engine_verdict: 'SAFE' | 'QUARANTINE' | string;
+  mkt_falsely_passes_freeze: boolean;
+}
+
+export interface SimulatorStateV1 {
+  running: boolean;
+  speed: '1x' | '10x' | '60x';
+  interval_seconds: number;
+  target_shipment_id: string;
+  ticks_emitted: number;
+  last_tick_utc: string | null;
+}
+
+export interface ShipmentDashboardV1 {
+  shipment: {
+    shipment_id: string;
+    lot_number: string;
+    carton_qr_code: string;
+    origin_hub: string;
+    destination_hub: string;
+    corridor_id: string;
+    packaging_tier: string;
+    status: string;
+    formulation_brand: string;
+  };
+  drug: DrugCatalogEntry;
+  life_expectancy_summary: LifeExpectancySummary;
+  telemetry_1m: Telemetry1mPoint[];
+  highlighted_segments: ExcursionSegment[];
+  mkt_vs_engine_comparator: MktVsEngineComparator;
+  chain_integrity: {
+    valid: boolean;
+    total_records: number;
+    verified_records: number;
+    head_hash?: string;
+  };
+  simulator_state: SimulatorStateV1;
+}
+
+export interface AllDrugsEvaluationRow {
+  drug_id: string;
+  display_name: string;
+  brand_ref: string;
+  tor_policy: string;
+  tor_max_c: number;
+  tor_budget_minutes: number;
+  tor_consumed_minutes: number;
+  tor_remaining_minutes: number;
+  pct_remaining: number;
+  freeze_locked: boolean;
+  ceiling_breached: boolean;
+  agitation_locked: boolean;
+  usability_verdict: string;
+  life_expectancy_status: string;
+  engine_verdict: string;
+  warning_banner: string | null;
+  segment_count: number;
+}
+
+export interface PublicVerifyLeg {
+  shipment_id: string;
+  lot_number: string;
+  drug_id: string;
+  drug_name: string;
+  corridor: string;
+  packaging_tier: string;
+  usability_verdict: string;
+  tor_remaining_pct: number;
+  tor_consumed_minutes: number;
+  freeze_locked: boolean;
+  agitation_locked: boolean;
+  chain_verified: boolean;
+  verified_records: number;
+  qa_decision: string | null;
+  last_checked_utc: string | null;
+}
+
+export interface PublicVerifyCheckTile {
+  status: 'PASS' | 'WARN' | 'FAIL' | 'UNKNOWN' | string;
+  detail: string;
+}
+
+export interface PublicVerifyResponse {
+  found: boolean;
+  query: string;
+  verdict: 'VERIFIED_SAFE' | 'TOR_ACTIVE_QA_CLEARED' | 'QUARANTINED_DO_NOT_DISPENSE' | 'NOT_TRACKED' | string;
+  verdict_label: string;
+  drug_name?: string;
+  lot_number?: string;
+  leg_count?: number;
+  legs: PublicVerifyLeg[];
+  checks: {
+    thermal_tor: PublicVerifyCheckTile;
+    freeze_lock: PublicVerifyCheckTile;
+    road_bump_imu: PublicVerifyCheckTile;
+    sha256_chain: PublicVerifyCheckTile;
   };
 }

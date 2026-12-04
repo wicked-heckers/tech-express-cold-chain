@@ -320,7 +320,8 @@ export function ThreeZoneTempChart({
               label={{
                 value: '0°C Hard Freeze Lockout',
                 position: 'insideTopLeft',
-                dy: -6,
+                dy: -14,
+                dx: 4,
                 fill: '#DC2626',
                 fontSize: 11,
                 fontWeight: 700,
