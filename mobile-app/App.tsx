@@ -2,9 +2,11 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
+  NativeModules,
   Platform,
   SafeAreaView,
   ScrollView,
+  StatusBar as RNStatusBar,
   StyleSheet,
   Text,
   TextInput,
@@ -60,8 +62,20 @@ const THEME = {
 
 const MONO = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
 
-const DEFAULT_API_URL =
-  Platform.OS === 'android' ? 'http://10.0.2.2:8080' : 'http://localhost:8080';
+function getDefaultApiUrl(): string {
+  if (Platform.OS === 'web') return 'http://localhost:8080';
+  // In Expo Go on a physical phone, scriptURL contains the PC's LAN IP (e.g. http://192.168.x.x:8081/...)
+  const scriptUrl: string | undefined = NativeModules?.SourceCode?.scriptURL;
+  if (scriptUrl) {
+    const match = scriptUrl.match(/^https?:\/\/([^/:]+)/);
+    if (match && match[1] && match[1] !== 'localhost' && match[1] !== '127.0.0.1') {
+      return `http://${match[1]}:8080`;
+    }
+  }
+  return Platform.OS === 'android' ? 'http://10.0.2.2:8080' : 'http://localhost:8080';
+}
+
+const DEFAULT_API_URL = getDefaultApiUrl();
 
 const QUICK_CODES = [
   { label: 'Good Batch', code: 'BATCH-2026-GD01', color: THEME.safe, bg: THEME.safeBg },
@@ -478,7 +492,7 @@ const styles = StyleSheet.create({
   shellHeader: {
     backgroundColor: THEME.shell,
     paddingHorizontal: 16,
-    paddingTop: 10,
+    paddingTop: Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 34) + 12 : 12,
     paddingBottom: 14,
     borderBottomWidth: 1,
     borderBottomColor: THEME.shellBorder,
@@ -505,7 +519,7 @@ const styles = StyleSheet.create({
   },
   summaryNum: { color: '#ffffff', fontSize: 16, fontWeight: '800', fontFamily: MONO },
   summaryLbl: { fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
-  container: { backgroundColor: THEME.canvas, padding: 14, gap: 12, flexGrow: 1 },
+  container: { backgroundColor: THEME.canvas, padding: 14, paddingBottom: 36, gap: 12, flexGrow: 1 },
   surfaceCard: {
     backgroundColor: THEME.card,
     borderRadius: 16,
