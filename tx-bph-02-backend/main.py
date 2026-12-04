@@ -70,6 +70,7 @@ aci_engine = MondrianACI()
 redis_store = RedisStore()
 demo_ambient_override_c: float | None = None
 replay_mode_override: bool | None = None
+bench_demo_mode: bool = False
 
 
 def get_replay_mode() -> bool:
@@ -290,6 +291,120 @@ class TelemetryPacket(BaseModel):
     def _validate_timestamp(cls, v: str) -> str:
         _parse_iso_ts(v)
         return v
+
+
+class Node2TelemetryPacket(BaseModel):
+    """Flexible Node 2 / ESP32 gateway telemetry payload normalized to TelemetryPacket."""
+
+    batch_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
+    device_id: str = Field(default="TX-BPH-02-GATEWAY", max_length=64)
+    seq: int | None = Field(default=None, ge=0)
+    timestamp: str | None = Field(default=None, max_length=64)
+    timestamp_ms: int | None = Field(default=None, ge=0)
+
+    air_temp: float | None = Field(default=None, gt=-200.0, le=120.0, allow_inf_nan=False)
+    air_temp_c: float | None = Field(default=None, gt=-200.0, le=120.0, allow_inf_nan=False)
+    core_temp: float | None = Field(default=None, gt=-200.0, le=120.0, allow_inf_nan=False)
+    core_temp_c: float | None = Field(default=None, gt=-200.0, le=120.0, allow_inf_nan=False)
+
+    fan_amps: float | None = Field(default=None, ge=0.0, le=100.0, allow_inf_nan=False)
+    compressor_current_a: float | None = Field(default=None, ge=0.0, le=100.0, allow_inf_nan=False)
+    compressor_on: bool | None = None
+
+    reed_closed: int | None = Field(default=None, ge=0, le=1)
+    door_open: int | None = Field(default=None, ge=0, le=1)
+
+    lite_open: int | None = Field(default=None, ge=0, le=1)
+    lite: int | None = Field(default=None, ge=0, le=1)
+    light_exposed: int | None = Field(default=None, ge=0, le=1)
+    ldr_raw: int | None = Field(default=None, ge=0, le=1)
+
+    lat: float = Field(default=20.4625, ge=-90.0, le=90.0, allow_inf_nan=False)
+    lon: float = Field(default=85.8830, ge=-180.0, le=180.0, allow_inf_nan=False)
+
+    is_offline_sync: bool | None = None
+    offline_buffered: bool | None = None
+
+    drug_name: str | None = Field(default=None, max_length=64)
+    drug_type: str | None = Field(default=None, max_length=64)
+    packaging_tier: Literal["EPS_GEL", "VIP_PCM", "ACTIVE_REEFER"] = "ACTIVE_REEFER"
+    ambient_temp_c: float | None = Field(default=None, gt=-80.0, le=80.0, allow_inf_nan=False)
+    solar_w_m2: float | None = Field(default=None, ge=0.0, le=2000.0, allow_inf_nan=False)
+    idempotency_key: str | None = Field(default=None, max_length=128)
+    source_mode: str = Field(default="HTTP_LIVE", max_length=32)
+
+
+def _normalize_node2_packet(pkt: Node2TelemetryPacket) -> TelemetryPacket:
+    """Convert Node 2 gateway payload fields into canonical TelemetryPacket."""
+    air = pkt.air_temp if pkt.air_temp is not None else pkt.air_temp_c
+    core = pkt.core_temp if pkt.core_temp is not None else pkt.core_temp_c
+    if air is None or core is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Both air_temp (or air_temp_c) and core_temp (or core_temp_c) are required.",
+        )
+
+    if pkt.fan_amps is not None:
+        fan = pkt.fan_amps
+    elif pkt.compressor_current_a is not None:
+        fan = pkt.compressor_current_a
+    elif pkt.compressor_on is not None:
+        fan = 0.30 if pkt.compressor_on else 0.0
+    else:
+        fan = 0.0
+
+    if pkt.door_open is not None:
+        door = pkt.door_open
+    elif pkt.reed_closed is not None:
+        door = 1 if pkt.reed_closed == 0 else 0
+    else:
+        door = 0
+
+    if pkt.light_exposed is not None:
+        light = pkt.light_exposed
+    elif pkt.lite_open is not None:
+        light = int(pkt.lite_open)
+    elif pkt.lite is not None:
+        light = int(pkt.lite)
+    elif pkt.ldr_raw is not None:
+        light = int(pkt.ldr_raw)
+    else:
+        light = 0
+
+    if pkt.timestamp:
+        ts_str = pkt.timestamp
+    elif pkt.timestamp_ms is not None:
+        ts_str = datetime.fromtimestamp(pkt.timestamp_ms / 1000.0, tz=timezone.utc).isoformat()
+    else:
+        ts_str = datetime.now(timezone.utc).isoformat()
+
+    offline = (
+        pkt.is_offline_sync
+        if pkt.is_offline_sync is not None
+        else (pkt.offline_buffered if pkt.offline_buffered is not None else False)
+    )
+    drug = pkt.drug_name or pkt.drug_type or "Trastuzumab"
+    idem = pkt.idempotency_key or (f"{pkt.device_id}:{pkt.batch_id}:{pkt.seq}" if pkt.seq is not None else None)
+
+    return TelemetryPacket(
+        batch_id=pkt.batch_id,
+        timestamp=ts_str,
+        air_temp=air,
+        core_temp=core,
+        fan_amps=fan,
+        door_open=door,
+        light_exposed=light,
+        lat=pkt.lat,
+        lon=pkt.lon,
+        is_offline_sync=offline,
+        drug_name=drug,
+        packaging_tier=pkt.packaging_tier,
+        ambient_temp_c=pkt.ambient_temp_c,
+        solar_w_m2=pkt.solar_w_m2,
+        device_id=pkt.device_id,
+        idempotency_key=idem,
+        source_mode=pkt.source_mode,
+    )
 
 
 class QPSignoffRequest(BaseModel):
@@ -695,6 +810,8 @@ def _process_packet_sync(
             dt_hours=dt_hours,
             default_moving=True,
         )
+        if bench_demo_mode and not vehicle_moving:
+            vehicle_moving = True
 
         # Stage 2: Frozen LightGBM residual predictor
         ml_res = ml_predictor.predict(
@@ -843,6 +960,9 @@ def _process_packet_sync(
             "aci_alpha_t": aci_res.alpha_t,
             "aci_margin_hours": aci_res.quantile_margin_hours,
             "shap_reason": ml_res.shap_reason,
+            "rta_minutes": phys_res.rta_minutes,
+            "urgency_level": phys_res.urgency_level,
+            "projected_trajectory": list(phys_res.projected_trajectory),
         },
     }
 
@@ -960,6 +1080,36 @@ async def ingest_telemetry(
     return result
 
 
+def _attach_actuator_flags(result: dict[str, Any]) -> dict[str, Any]:
+    """Attach Node 2 piezo buzzer and alert_level flags to telemetry responses."""
+    batch = result.get("batch_status") or {}
+    latest = result.get("latest_telemetry") or {}
+    status = str(batch.get("status", "SAFE"))
+    regime = str(latest.get("regime_class", "NOMINAL"))
+    rta_min = float((result.get("pipeline_metrics") or {}).get("rta_minutes", 999.0))
+    trigger_buzzer = (
+        status == "QUARANTINED"
+        or regime in {"COMPRESSOR_KILL", "LIGHT_TAMPER", "PROBE_GAMING", "MECHANICAL_COP_FAULT"}
+        or rta_min < 30.0
+    )
+    return {
+        **result,
+        "trigger_buzzer": trigger_buzzer,
+        "alert_level": status,
+    }
+
+
+@app.post("/api/telemetry", dependencies=[Depends(verify_device_key)])
+async def ingest_telemetry_api(
+    packet: Node2TelemetryPacket,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> dict[str, Any]:
+    """Node 2 /api/telemetry alias normalizing reed_closed, lite_open, and seq fields."""
+    canonical = _normalize_node2_packet(packet)
+    result = await ingest_telemetry(canonical, idempotency_key=idempotency_key)
+    return _attach_actuator_flags(result)
+
+
 def _process_batch_sync(
     sorted_packets: list[TelemetryPacket],
 ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
@@ -1004,6 +1154,36 @@ async def ingest_telemetry_batch(packets: list[TelemetryPacket]) -> dict[str, An
         "active_alerts": last_result["active_alerts"],
         "latest_telemetry": last_result["latest_telemetry"],
     }
+
+
+@app.post("/api/telemetry/batch", dependencies=[Depends(verify_device_key)])
+async def ingest_telemetry_batch_api(packets: list[Node2TelemetryPacket]) -> dict[str, Any]:
+    """Node 2 /api/telemetry/batch alias normalizing LittleFS offline replay payloads."""
+    canonical_packets = [_normalize_node2_packet(pkt) for pkt in packets]
+    result = await ingest_telemetry_batch(canonical_packets)
+    status = result["batch_status"]["status"]
+    return {
+        **result,
+        "trigger_buzzer": status == "QUARANTINED",
+        "alert_level": status,
+    }
+
+
+class DemoModeRequest(BaseModel):
+    """Toggle stationary bench-demo mode."""
+
+    bench_demo_mode: bool
+
+
+@app.post("/api/demo/mode", dependencies=[Depends(verify_qa_key)])
+def set_demo_mode(req: DemoModeRequest) -> dict[str, Any]:
+    """Enable or disable stationary bench-demo transit override."""
+    global bench_demo_mode
+    cfg = get_settings()
+    if not cfg.allow_demo_endpoints or cfg.env.lower() == "production":
+        raise HTTPException(status_code=403, detail="Demo endpoints are disabled in production.")
+    bench_demo_mode = req.bench_demo_mode
+    return {"bench_demo_mode": bench_demo_mode}
 
 
 async def _fetch_nh16_weather(lat: float = 20.4625, lon: float = 85.8830) -> tuple[dict[str, Any], str]:
@@ -1081,26 +1261,56 @@ async def pre_dispatch_gate(
     drug: str = Query("Trastuzumab", max_length=64),
     packaging: str = Query("EPS_GEL"),
     heatwave_demo: bool = Query(False),
+    origin: str | None = Query(None, max_length=128),
+    destination: str | None = Query(None, max_length=128),
     origin_lat: float = Query(22.5726, ge=-90.0, le=90.0),
     origin_lon: float = Query(88.3639, ge=-180.0, le=180.0),
     dest_lat: float = Query(20.4625, ge=-90.0, le=90.0),
     dest_lon: float = Query(85.8830, ge=-180.0, le=180.0),
 ) -> dict[str, Any]:
-    """Pre-dispatch thermal, OSRM/Mapbox routing & conformal gating along NH-16."""
+    """Pre-dispatch thermal, OSRM/Mapbox routing & conformal gating for any origin/destination."""
     if packaging not in VALID_PACKAGING_TIERS:
         raise HTTPException(
             status_code=400,
             detail=f"Invalid packaging '{packaging}'. Must be one of {sorted(VALID_PACKAGING_TIERS)}.",
         )
 
-    (weather_data, weather_source), (base_transit_h, distance_km, routing_source) = await asyncio.gather(
+    origin_label = origin or "Kolkata"
+    dest_label = destination or "Cuttack"
+    replay = get_replay_mode()
+    if origin:
+        try:
+            origin_lat, origin_lon, origin_label = await weather_service.geocode_location_async(
+                origin, async_client_cls=httpx.AsyncClient, replay_mode=replay
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if destination:
+        try:
+            dest_lat, dest_lon, dest_label = await weather_service.geocode_location_async(
+                destination, async_client_cls=httpx.AsyncClient, replay_mode=replay
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    (orig_weather, _), (weather_data, weather_source), (base_transit_h, distance_km, routing_source) = await asyncio.gather(
+        _fetch_nh16_weather(origin_lat, origin_lon),
         _fetch_nh16_weather(dest_lat, dest_lon),
         _fetch_route_eta(origin_lat, origin_lon, dest_lat, dest_lon),
     )
 
     hourly = weather_data.get("hourly") or {}
-    temps = [float(v) for v in (hourly.get("temperature_2m") or [])[:24] if v is not None]
-    solars = [float(v) for v in (hourly.get("shortwave_radiation") or [])[:24] if v is not None]
+    orig_hourly = orig_weather.get("hourly") or {}
+    temps = [
+        float(v)
+        for v in ((hourly.get("temperature_2m") or [])[:24] + (orig_hourly.get("temperature_2m") or [])[:24])
+        if v is not None
+    ]
+    solars = [
+        float(v)
+        for v in ((hourly.get("shortwave_radiation") or [])[:24] + (orig_hourly.get("shortwave_radiation") or [])[:24])
+        if v is not None
+    ]
 
     peak_amb_c = 46.0 if heatwave_demo else (max(temps) if temps else 42.0)
     peak_solar = max(solars) if solars else 900.0
@@ -1166,6 +1376,10 @@ async def pre_dispatch_gate(
 
     return {
         "corridor": corridor,
+        "origin": origin_label,
+        "destination": dest_label,
+        "origin_coords": [origin_lat, origin_lon],
+        "dest_coords": [dest_lat, dest_lon],
         "drug": profile.name,
         "packaging_requested": packaging,
         "recommended_packaging": recommended_packaging,

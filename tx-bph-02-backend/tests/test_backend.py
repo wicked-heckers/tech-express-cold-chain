@@ -35,6 +35,7 @@ def isolated_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:63999/0")
     main.aci_engine = MondrianACI()
     main.demo_ambient_override_c = None
+    main.bench_demo_mode = False
     main.redis_store.redis_url = "redis://127.0.0.1:63999/0"
     main.redis_store._sync_client = None
     main.redis_store._async_client = None
@@ -122,6 +123,7 @@ def test_five_regime_classifier_gps_speed_and_ode() -> None:
     assert classify_regime(9.0, 5.0, fan_amps=0.0, door_open=0, light_exposed=0) == "COMPRESSOR_KILL"
     assert classify_regime(15.5, 5.2, fan_amps=1.1, door_open=1, light_exposed=1) == "DOOR_OPEN_OPS"
     assert classify_regime(13.0, 4.0, fan_amps=1.1, door_open=0, light_exposed=0) == "PROBE_GAMING"
+    assert classify_regime(17.0, 4.0, fan_amps=1.1, door_open=0, light_exposed=1) == "LIGHT_TAMPER"
     assert classify_regime(5.0, 4.5, fan_amps=1.1, door_open=0, light_exposed=1) == "LIGHT_TAMPER"
     assert classify_regime(5.4, 4.6, fan_amps=1.15, door_open=0, light_exposed=0) == "NOMINAL"
 
@@ -1913,6 +1915,280 @@ def test_task027_pre_demo_verification_checklist(isolated_db: str) -> None:
         assert pdf.status_code == 200
         assert pdf.headers.get("X-Audit-SHA256")
         client.post("/api/system/replay-mode", json={"replayMode": False})
+
+
+def test_ai_ml_cqr_node2_adapter_and_bench_demo_mode(isolated_db: str) -> None:
+    import main
+    from main import app
+    from physics_rta import calibrate_thermal_conductance, project_rta_trajectory
+    from rule_engine import get_molecule_profile
+
+    main.bench_demo_mode = True
+
+    # 1. RK4 Trajectory projection & online thermal conductance calibration
+    rta_h, rta_min, urgency, traj = project_rta_trajectory(
+        air_temp=5.0,
+        core_temp=4.2,
+        t_amb_c=46.0,
+        solar_w_m2=880.0,
+        fan_amps=0.0,
+        door_open=0,
+        packaging_tier="EPS_STANDARD",
+    )
+    assert rta_h > 0.0
+    assert rta_min > 0.0
+    assert urgency in {"NOMINAL", "ELEVATED", "CRITICAL"}
+    assert len(traj) >= 2
+    assert traj[0]["t_min"] == 0.0
+
+    scaled = calibrate_thermal_conductance(4.5, 4.0, 6.0, 4.05, dt_sec=60.0, packaging_tier="EPS_STANDARD")
+    assert 0.6 <= scaled <= 1.6
+
+    # 2. Benign door-open suppression (< 120s) & <= 0.0C freeze boundary
+    assert (
+        classify_regime(
+            air_temp=12.5,
+            core_temp=4.5,
+            fan_amps=0.3,
+            door_open=1,
+            light_exposed=1,
+            packaging_tier="ACTIVE_REEFER",
+            door_open_duration_s=15.0,
+        )
+        == "BENIGN_INSPECTION_SUPPRESSED"
+    )
+    assert get_molecule_profile("INSULIN_GLARGINE").name == "Insulin Glargine"
+    freeze_status, freeze_alerts, _ = evaluate_batch_state(
+        batch_id="FREEZE-ZERO-02",
+        drug_name="TRASTUZUMAB",
+        packaging_tier="ACTIVE_REEFER",
+        core_temp=0.0,
+        air_temp=1.0,
+        regime_class="NOMINAL",
+        rta_hours_mean=12.0,
+        rta_hours_low=10.0,
+        rolling_mkt_c=4.0,
+        prev_state=None,
+    )
+    assert freeze_status["status"] == "QUARANTINED"
+    assert any(a["alert_type"] == "HARD_FREEZE_LOCKOUT" for a in freeze_alerts)
+
+    # 3. Node 2 /api/telemetry, /api/telemetry/batch, /api/demo/mode & CQR on /api/pre-dispatch/evaluate
+    with TestClient(app) as client:
+        r1 = client.post(
+            "/api/telemetry",
+            json={
+                "batch_id": "NODE2-MAIN-01",
+                "seq": 1,
+                "timestamp": "2026-04-22T14:00:00Z",
+                "air_temp": 5.0,
+                "core_temp": 4.2,
+                "fan_amps": 0.30,
+                "reed_closed": 1,
+                "lite_open": 0,
+            },
+        )
+        assert r1.status_code == 200
+        assert r1.json()["trigger_buzzer"] is False
+        assert len(r1.json()["pipeline_metrics"]["projected_trajectory"]) >= 2
+
+        r2 = client.post(
+            "/api/telemetry",
+            json={
+                "batch_id": "NODE2-MAIN-01",
+                "seq": 2,
+                "timestamp": "2026-04-22T14:02:00Z",
+                "air_temp": 6.5,
+                "core_temp": 4.4,
+                "fan_amps": 0.0,
+                "reed_closed": 1,
+                "lite": 0,
+            },
+        )
+        assert r2.status_code == 200
+        assert r2.json()["latest_telemetry"]["regime_class"] == "COMPRESSOR_KILL"
+        assert r2.json()["trigger_buzzer"] is True
+
+        r3 = client.post(
+            "/api/telemetry",
+            json={
+                "batch_id": "NODE2-MAIN-01",
+                "seq": 3,
+                "timestamp": "2026-04-22T14:02:10Z",
+                "air_temp": 14.0,
+                "core_temp": 4.5,
+                "fan_amps": 0.30,
+                "reed_closed": 1,
+                "lite_open": 1,
+            },
+        )
+        assert r3.status_code == 200
+        assert r3.json()["latest_telemetry"]["regime_class"] == "LIGHT_TAMPER"
+        assert r3.json()["trigger_buzzer"] is True
+
+        batch_res = client.post(
+            "/api/telemetry/batch",
+            json=[
+                {
+                    "batch_id": "NODE2-BATCH-03",
+                    "seq": 10,
+                    "timestamp": "2026-04-22T15:00:00Z",
+                    "air_temp": -1.5,
+                    "core_temp": -0.5,
+                    "fan_amps": 0.30,
+                    "reed_closed": 1,
+                    "lite_open": 0,
+                    "offline_buffered": True,
+                },
+                {
+                    "batch_id": "NODE2-BATCH-03",
+                    "seq": 11,
+                    "timestamp": "2026-04-22T15:01:00Z",
+                    "air_temp": 5.0,
+                    "core_temp": 4.5,
+                    "fan_amps": 0.30,
+                    "reed_closed": 1,
+                    "lite_open": 0,
+                    "offline_buffered": True,
+                },
+            ],
+        )
+        assert batch_res.status_code == 200
+        assert batch_res.json()["batch_status"]["status"] == "QUARANTINED"
+        assert batch_res.json()["trigger_buzzer"] is True
+
+        # Check CQR fields on /api/pre-dispatch/evaluate
+        client.post("/api/system/replay-mode", json={"replayMode": True})
+        eval_res = client.post(
+            "/api/pre-dispatch/evaluate",
+            json={
+                "biologicId": "trastuzumab",
+                "corridorId": "NH-16",
+                "packagingTier": "eps_conditioned_gel",
+                "departureWindow": "daytime",
+                "nablValid": True,
+            },
+        )
+        client.post("/api/system/replay-mode", json={"replayMode": False})
+        assert eval_res.status_code == 200
+        e_json = eval_res.json()
+        assert "conformalIntervalC" in e_json
+        assert len(e_json["conformalIntervalC"]) == 2
+        assert e_json["quantileP10C"] <= e_json["quantileP50C"] <= e_json["quantileP90C"]
+
+        mode_res = client.post("/api/demo/mode", json={"bench_demo_mode": False})
+        assert mode_res.status_code == 200
+        assert mode_res.json()["bench_demo_mode"] is False
+        client.post("/api/demo/mode", json={"bench_demo_mode": True})
+
+
+def test_custom_origin_destination_live_weather_and_global_ml(
+    isolated_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+    import weather_service
+    from main import app
+
+    weather_service.clear_weather_cache()
+    weather_service._geocode_cache.clear()
+    seen_urls: list[str] = []
+
+    class FakeResp:
+        def __init__(self, payload: dict) -> None:
+            self._payload = payload
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return self._payload
+
+    class MockGlobalAsyncClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url: str):
+            seen_urls.append(url)
+            if "geocoding-api.open-meteo.com" in url:
+                if "Manchester" in url:
+                    return FakeResp({"results": [{"name": "Manchester", "country": "United Kingdom", "latitude": 53.4808, "longitude": -2.2426}]})
+                if "London" in url:
+                    return FakeResp({"results": [{"name": "London", "country": "United Kingdom", "latitude": 51.5072, "longitude": -0.1276}]})
+                if "Mumbai" in url:
+                    return FakeResp({"results": [{"name": "Mumbai", "country": "India", "latitude": 19.0760, "longitude": 72.8777}]})
+                if "Pune" in url:
+                    return FakeResp({"results": [{"name": "Pune", "country": "India", "latitude": 18.5204, "longitude": 73.8567}]})
+                return FakeResp({"results": []})
+            if "open-meteo.com" in url:
+                # Cool UK weather vs hot Indian weather based on latitude
+                is_uk = "latitude=51." in url or "latitude=53." in url
+                temp = 16.5 if is_uk else 39.5
+                hum = 82.0 if is_uk else 64.0
+                return FakeResp(
+                    {
+                        "current": {
+                            "temperature_2m": temp,
+                            "shortwave_radiation": 450.0,
+                            "relative_humidity_2m": hum,
+                        },
+                        "hourly": {
+                            "time": [f"2026-04-22T{h:02d}:00" for h in range(24)],
+                            "temperature_2m": [temp] * 24,
+                            "shortwave_radiation": [450.0] * 24,
+                            "relative_humidity_2m": [hum] * 24,
+                        },
+                    }
+                )
+            if "router.project-osrm.org" in url:
+                return FakeResp({"routes": [{"duration": 12600.0, "distance": 150000.0}]})
+            raise httpx.ConnectError("unexpected URL")
+
+    monkeypatch.setattr("main.httpx.AsyncClient", MockGlobalAsyncClient)
+
+    with TestClient(app) as client:
+        # 1. GET /pre-dispatch with arbitrary international origin/destination
+        uk_gate = client.get(
+            "/pre-dispatch?origin=London&destination=Manchester&drug=Trastuzumab&packaging=VIP_PCM"
+        )
+        assert uk_gate.status_code == 200
+        uk_json = uk_gate.json()
+        assert "London" in uk_json["origin"]
+        assert "Manchester" in uk_json["destination"]
+        assert uk_json["weather_source"] == "open_meteo_live"
+        assert uk_json["routing_source"] == "osrm_live"
+        assert uk_json["peak_ambient_c"] == 16.5
+        assert uk_json["dispatch_allowed"] is True
+
+        # 2. POST /api/pre-dispatch/evaluate with CUSTOM origin/destination (Mumbai -> Pune)
+        in_eval = client.post(
+            "/api/pre-dispatch/evaluate",
+            json={
+                "biologicId": "trastuzumab",
+                "corridorId": "CUSTOM",
+                "originName": "Mumbai",
+                "destinationName": "Pune",
+                "packagingTier": "vip_pcm_5c",
+                "departureWindow": "daytime",
+                "nablValid": True,
+            },
+        )
+        assert in_eval.status_code == 200
+        in_json = in_eval.json()
+        assert "Mumbai" in in_json["origin"]
+        assert "Pune" in in_json["destination"]
+        assert in_json["weatherSource"] == "open_meteo_live"
+        assert in_json["routingSource"] == "osrm_live"
+        assert in_json["weather"]["peakAmbientC"] == 39.5
+        assert in_json["weather"]["peakHumidityPct"] == 64.0
+        assert len(in_json["conformalIntervalC"]) == 2
+        assert any("latitude=19.076" in u for u in seen_urls)
+        assert any("latitude=53.4808" in u for u in seen_urls)
 
 
 def test_task028_simulator_scenarios_active_state_and_live_aci_series(isolated_db: str) -> None:

@@ -44,6 +44,17 @@ PACKAGING_PARAMS: dict[str, dict[str, float]] = {
 SOLAR_ABSORPTIVITY = 0.45
 OUTSIDE_CONVECTION_H = 20.0  # W / (m^2 * K)
 
+PACKAGING_ALIASES: dict[str, str] = {
+    "EPS_STANDARD": "EPS_GEL",
+    "VIP_INSULATED": "VIP_PCM",
+}
+
+
+def normalize_packaging_tier(packaging_tier: str) -> str:
+    """Normalize hardware/context packaging aliases to canonical internal tier names."""
+    cleaned = packaging_tier.strip().upper()
+    return PACKAGING_ALIASES.get(cleaned, cleaned)
+
 
 @dataclass(frozen=True)
 class PhysicsResult:
@@ -55,6 +66,9 @@ class PhysicsResult:
     rta_hours_mean: float
     rta_counterfactual_hours: float = 0.0
     physics_residual_c_hr: float = 0.0
+    rta_minutes: float = 0.0
+    urgency_level: str = "NOMINAL"
+    projected_trajectory: tuple[dict[str, float], ...] = ()
 
 
 def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -111,17 +125,20 @@ def classify_regime(
     vehicle_moving: bool = True,
     rear_temp: float | None = None,
     physics_residual_c_hr: float = 0.0,
+    door_open_duration_s: float | None = None,
 ) -> str:
     """
-    Physical disambiguation & anti-tamper classifier across 6 operational regimes:
+    Physical disambiguation & anti-tamper classifier across operational regimes:
     1. COMPRESSOR_KILL: fan_amps < 0.1 while moving & door closed (active reefer)
     2. MECHANICAL_COP_FAULT: high draw (> 18 A) while door closed & residual > +2.5C/hr
-    3. DOOR_OPEN_OPS: door_open == 1
-    4. PROBE_GAMING: |air_temp - core_temp| > 8.0 or |rear_temp - air_temp| > 8.0 while sealed
-    5. LIGHT_TAMPER: light_exposed == 1 & door_open == 0
-    6. NOMINAL: normal operation
-    7. SENSOR_FAULT: disconnected probe sentinel (<= -50C)
+    3. BENIGN_INSPECTION_SUPPRESSED: brief door_open (< 120s) with air > 8C & core in [2, 8]C
+    4. DOOR_OPEN_OPS: door_open == 1
+    5. PROBE_GAMING: |air_temp - core_temp| > 8.0 or |rear_temp - air_temp| > 8.0 while sealed & dark
+    6. LIGHT_TAMPER: light_exposed == 1 & door_open == 0
+    7. NOMINAL: normal operation
+    8. SENSOR_FAULT: disconnected probe sentinel (<= -50C)
     """
+    canon_tier = normalize_packaging_tier(packaging_tier)
     if (
         air_temp <= -50.0
         or core_temp <= -50.0
@@ -130,7 +147,7 @@ def classify_regime(
         return "SENSOR_FAULT"
 
     if (
-        packaging_tier == "ACTIVE_REEFER"
+        canon_tier == "ACTIVE_REEFER"
         and fan_amps < 0.1
         and vehicle_moving
         and door_open == 0
@@ -138,7 +155,7 @@ def classify_regime(
         return "COMPRESSOR_KILL"
 
     if (
-        packaging_tier == "ACTIVE_REEFER"
+        canon_tier == "ACTIVE_REEFER"
         and fan_amps > 18.0
         and door_open == 0
         and physics_residual_c_hr > 2.5
@@ -146,12 +163,19 @@ def classify_regime(
         return "MECHANICAL_COP_FAULT"
 
     if door_open == 1:
+        if (
+            door_open_duration_s is not None
+            and door_open_duration_s < 120.0
+            and air_temp > 8.0
+            and 2.0 <= core_temp <= 8.0
+        ):
+            return "BENIGN_INSPECTION_SUPPRESSED"
         return "DOOR_OPEN_OPS"
 
     spatial_delta = abs(air_temp - core_temp)
     if rear_temp is not None:
         spatial_delta = max(spatial_delta, abs(rear_temp - air_temp))
-    if spatial_delta > 8.0 and door_open == 0:
+    if spatial_delta > 8.0 and door_open == 0 and light_exposed == 0:
         return "PROBE_GAMING"
 
     if light_exposed == 1 and door_open == 0:
@@ -206,7 +230,50 @@ def _pcm_temperature(enthalpy_j: float, latent_j: float, t_melt: float, c_solid:
     return t_melt + (enthalpy_j - latent_j) / c_liquid
 
 
-def solve_rta_two_node_ode(
+def calibrate_thermal_conductance(
+    prev_air: float,
+    prev_core: float,
+    cur_air: float,
+    cur_core: float,
+    dt_sec: float,
+    packaging_tier: str = "ACTIVE_REEFER",
+    current_scale: float = 1.0,
+    ema_alpha: float = 0.15,
+) -> float:
+    """
+    Online bounded exponential-smoothing calibration of effective wall/vial thermal
+    conductance multiplier from live (air_temp, core_temp) deltas.
+    """
+    if dt_sec <= 0.0:
+        return round(max(0.6, min(1.6, current_scale)), 4)
+
+    canon_tier = normalize_packaging_tier(packaging_tier)
+    params = PACKAGING_PARAMS.get(canon_tier, PACKAGING_PARAMS["EPS_GEL"])
+    avg_air = 0.5 * (prev_air + cur_air)
+    avg_core = 0.5 * (prev_core + cur_core)
+    expected_dcore = (params["ua_pack"] * (avg_air - avg_core) / params["c_core"]) * dt_sec
+    observed_dcore = cur_core - prev_core
+
+    if abs(expected_dcore) < 1e-4:
+        return round(max(0.6, min(1.6, current_scale)), 4)
+
+    ratio = max(0.6, min(1.6, observed_dcore / expected_dcore))
+    updated = (1.0 - ema_alpha) * current_scale + ema_alpha * ratio
+    return round(max(0.6, min(1.6, updated)), 4)
+
+
+def _rta_urgency_level(core_temp: float, rta_minutes: float) -> str:
+    """Map core temperature and RTA minutes to operational urgency level."""
+    if core_temp >= 8.0:
+        return "EXCURSION"
+    if rta_minutes < 30.0:
+        return "CRITICAL"
+    if rta_minutes < 180.0:
+        return "ELEVATED"
+    return "NOMINAL"
+
+
+def project_rta_trajectory(
     air_temp: float,
     core_temp: float,
     t_amb_c: float,
@@ -217,16 +284,20 @@ def solve_rta_two_node_ode(
     delta_k_asset: float = 1.0,
     max_horizon_hours: float = 96.0,
     dt_sec: float = 60.0,
-) -> float:
+    sample_interval_min: int = 10,
+) -> tuple[float, float, str, tuple[dict[str, float], ...]]:
     """
     Fixed-step RK4 integrator for two coupled thermal modes:
     - Mode 1 (Passive EPS/VIP): coolant enthalpy H & payload core T_pay forced by cabin air
     - Mode 2 (Active Reefer): box air T_air & pallet core T_core forced by roof sol-air
+    Returns (rta_hours_mean, rta_minutes, urgency_level, projected_trajectory).
     """
     if core_temp >= 8.0:
-        return 0.0
+        traj = ({"t_min": 0.0, "core_temp_c": round(core_temp, 2), "air_temp_c": round(air_temp, 2)},)
+        return 0.0, 0.0, "EXCURSION", traj
 
-    params = PACKAGING_PARAMS.get(packaging_tier, PACKAGING_PARAMS["EPS_GEL"])
+    canon_tier = normalize_packaging_tier(packaging_tier)
+    params = PACKAGING_PARAMS.get(canon_tier, PACKAGING_PARAMS["EPS_GEL"])
     ua_wall = params["ua_wall"] * max(0.5, delta_k_asset)
     ua_pack = params["ua_pack"]
     c_air = params["c_air"]
@@ -236,8 +307,11 @@ def solve_rta_two_node_ode(
 
     elapsed_sec = 0.0
     max_sec = max_horizon_hours * 3600.0
+    sample_step_sec = max(dt_sec, float(sample_interval_min) * 60.0)
+    next_sample_sec = 0.0
+    trajectory: list[dict[str, float]] = []
 
-    if packaging_tier == "ACTIVE_REEFER":
+    if canon_tier == "ACTIVE_REEFER":
         t_sol_air = compute_sol_air_temp(t_amb_c, solar_w_m2)
         cooling_w = params["reefer_cooling_w"] if (fan_amps >= 0.1 and door_open == 0) else 0.0
         t_air = air_temp
@@ -249,9 +323,28 @@ def solve_rta_two_node_ode(
             )
 
         while elapsed_sec < max_sec and t_core < 8.0:
+            if elapsed_sec >= next_sample_sec and len(trajectory) < 120:
+                trajectory.append(
+                    {
+                        "t_min": round(elapsed_sec / 60.0, 1),
+                        "core_temp_c": round(t_core, 2),
+                        "air_temp_c": round(t_air, 2),
+                    }
+                )
+                next_sample_sec += sample_step_sec
             t_air, t_core = _rk4_step(t_air, t_core, rhs_active, dt_sec)
             elapsed_sec += dt_sec
-        return round(elapsed_sec / 3600.0, 2)
+
+        trajectory.append(
+            {
+                "t_min": round(elapsed_sec / 60.0, 1),
+                "core_temp_c": round(t_core, 2),
+                "air_temp_c": round(t_air, 2),
+            }
+        )
+        rta_h = round(elapsed_sec / 3600.0, 2)
+        rta_min = round(elapsed_sec / 60.0, 1)
+        return rta_h, rta_min, _rta_urgency_level(core_temp, rta_min), tuple(trajectory)
 
     # Mode 1: Passive Shipper (coolant enthalpy H, payload temperature T_pay)
     t_van = compute_van_cabin_temp(t_amb_c, solar_w_m2)
@@ -273,10 +366,60 @@ def solve_rta_two_node_ode(
         return dh_dt, dtp_dt
 
     while elapsed_sec < max_sec and t_pay < 8.0:
+        if elapsed_sec >= next_sample_sec and len(trajectory) < 120:
+            t_pcm_now = _pcm_temperature(enthalpy, latent_j, t_melt, c_solid, c_liquid)
+            trajectory.append(
+                {
+                    "t_min": round(elapsed_sec / 60.0, 1),
+                    "core_temp_c": round(t_pay, 2),
+                    "air_temp_c": round(t_pcm_now, 2),
+                }
+            )
+            next_sample_sec += sample_step_sec
         enthalpy, t_pay = _rk4_step(enthalpy, t_pay, rhs_passive, dt_sec)
         elapsed_sec += dt_sec
 
-    return round(elapsed_sec / 3600.0, 2)
+    t_pcm_end = _pcm_temperature(enthalpy, latent_j, t_melt, c_solid, c_liquid)
+    trajectory.append(
+        {
+            "t_min": round(elapsed_sec / 60.0, 1),
+            "core_temp_c": round(t_pay, 2),
+            "air_temp_c": round(t_pcm_end, 2),
+        }
+    )
+    rta_h = round(elapsed_sec / 3600.0, 2)
+    rta_min = round(elapsed_sec / 60.0, 1)
+    return rta_h, rta_min, _rta_urgency_level(core_temp, rta_min), tuple(trajectory)
+
+
+def solve_rta_two_node_ode(
+    air_temp: float,
+    core_temp: float,
+    t_amb_c: float,
+    solar_w_m2: float,
+    fan_amps: float,
+    door_open: int,
+    packaging_tier: str = "ACTIVE_REEFER",
+    delta_k_asset: float = 1.0,
+    max_horizon_hours: float = 96.0,
+    dt_sec: float = 60.0,
+) -> float:
+    """
+    Fixed-step RK4 integrator for two coupled thermal modes returning RTA in hours.
+    """
+    rta_h, _, _, _ = project_rta_trajectory(
+        air_temp=air_temp,
+        core_temp=core_temp,
+        t_amb_c=t_amb_c,
+        solar_w_m2=solar_w_m2,
+        fan_amps=fan_amps,
+        door_open=door_open,
+        packaging_tier=packaging_tier,
+        delta_k_asset=delta_k_asset,
+        max_horizon_hours=max_horizon_hours,
+        dt_sec=dt_sec,
+    )
+    return rta_h
 
 
 def compute_physics_residual(
@@ -337,11 +480,13 @@ def run_stage1_physics(
     rear_temp: float | None = None,
     prev_air_temp: float | None = None,
     dt_hours: float = 0.0,
+    door_open_duration_s: float | None = None,
 ) -> PhysicsResult:
     """Execute Stage 1 sol-air/cabin forcing, tamper classifier, RK4 ODE & counterfactual rescue RTA."""
+    canon_tier = normalize_packaging_tier(packaging_tier)
     t_sol_air = (
         compute_sol_air_temp(t_amb_c, solar_w_m2)
-        if packaging_tier == "ACTIVE_REEFER"
+        if canon_tier == "ACTIVE_REEFER"
         else compute_van_cabin_temp(t_amb_c, solar_w_m2)
     )
     residual_c_hr = compute_physics_residual(
@@ -353,7 +498,7 @@ def run_stage1_physics(
         solar_w_m2=solar_w_m2,
         fan_amps=fan_amps,
         door_open=door_open,
-        packaging_tier=packaging_tier,
+        packaging_tier=canon_tier,
         delta_k_asset=delta_k_asset,
     )
     regime = classify_regime(
@@ -362,24 +507,25 @@ def run_stage1_physics(
         fan_amps=fan_amps,
         door_open=door_open,
         light_exposed=light_exposed,
-        packaging_tier=packaging_tier,
+        packaging_tier=canon_tier,
         vehicle_moving=vehicle_moving,
         rear_temp=rear_temp,
         physics_residual_c_hr=residual_c_hr,
+        door_open_duration_s=door_open_duration_s,
     )
     operating_mode = (
         "ACTIVE_REEFER"
-        if (packaging_tier == "ACTIVE_REEFER" and fan_amps >= 0.1)
+        if (canon_tier == "ACTIVE_REEFER" and fan_amps >= 0.1)
         else "PASSIVE_SHIPPER"
     )
-    rta_mean = solve_rta_two_node_ode(
+    rta_mean, rta_minutes, urgency_level, trajectory = project_rta_trajectory(
         air_temp=air_temp,
         core_temp=core_temp,
         t_amb_c=t_amb_c,
         solar_w_m2=solar_w_m2,
         fan_amps=fan_amps,
         door_open=door_open,
-        packaging_tier=packaging_tier,
+        packaging_tier=canon_tier,
         delta_k_asset=delta_k_asset,
     )
     if operating_mode == "ACTIVE_REEFER":
@@ -403,4 +549,7 @@ def run_stage1_physics(
         rta_hours_mean=rta_mean,
         rta_counterfactual_hours=rta_counterfactual,
         physics_residual_c_hr=residual_c_hr,
+        rta_minutes=rta_minutes,
+        urgency_level=urgency_level,
+        projected_trajectory=trajectory,
     )

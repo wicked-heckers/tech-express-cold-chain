@@ -143,7 +143,7 @@ def _scale_shipper_holdover(
 
 class PreDispatchEvalIn(BaseModel):
     biologicId: str
-    corridorId: Literal["NH-16", "NH-19", "NH-12-27"]
+    corridorId: Literal["NH-16", "NH-19", "NH-12-27", "CUSTOM"] = "NH-16"
     packagingTier: Literal[
         "eps_unconditioned_ice",
         "eps_conditioned_gel",
@@ -153,6 +153,10 @@ class PreDispatchEvalIn(BaseModel):
     ]
     departureWindow: Literal["daytime", "overnight"] = "daytime"
     nablValid: bool = True
+    originName: str | None = Field(default=None, max_length=128)
+    destinationName: str | None = Field(default=None, max_length=128)
+    originCoords: tuple[float, float] | None = None  # [lon, lat]
+    destCoords: tuple[float, float] | None = None    # [lon, lat]
 
 
 class CreateShipmentIn(PreDispatchEvalIn):
@@ -737,20 +741,60 @@ def get_unit_economics_api() -> dict[str, Any]:
 
 @router.post("/pre-dispatch/evaluate")
 async def evaluate_pre_dispatch_api(req: PreDispatchEvalIn) -> dict[str, Any]:
-    from main import _fetch_nh16_weather, _fetch_route_eta, aci_engine, ml_predictor, redis_store
+    import httpx
+    from main import _fetch_nh16_weather, _fetch_route_eta, aci_engine, get_replay_mode, ml_predictor, redis_store
 
     profile = get_molecule_profile(req.biologicId)
-    corridor = _CORRIDORS[req.corridorId]
+    corridor = _CORRIDORS.get(req.corridorId, _CORRIDORS["NH-16"])
     pkg_backend = _TIER_TO_BACKEND[req.packagingTier]
 
-    orig_lon, orig_lat = corridor["origin_coords"]
-    dest_lon, dest_lat = corridor["dest_coords"]
-    (weather_data, weather_source), (base_transit_h, _dist_km, routing_source) = await asyncio.gather(
-        _fetch_nh16_weather(dest_lat, dest_lon),
-        _fetch_route_eta(orig_lat, orig_lon, dest_lat, dest_lon),
-    )
+    orig_lon, orig_lat = req.originCoords if req.originCoords is not None else corridor["origin_coords"]
+    dest_lon, dest_lat = req.destCoords if req.destCoords is not None else corridor["dest_coords"]
+    orig_label = req.originName or "Kolkata"
+    dest_label = req.destinationName or str(corridor["dest"])
+    replay = get_replay_mode()
 
-    peak_amb_c, peak_solar = weather_service.extract_window_peaks(weather_data, req.departureWindow)
+    if req.originName and req.originCoords is None:
+        try:
+            orig_lat, orig_lon, orig_label = await weather_service.geocode_location_async(
+                req.originName, async_client_cls=httpx.AsyncClient, replay_mode=replay
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if req.destinationName and req.destCoords is None:
+        try:
+            dest_lat, dest_lon, dest_label = await weather_service.geocode_location_async(
+                req.destinationName, async_client_cls=httpx.AsyncClient, replay_mode=replay
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    is_custom_route = bool(
+        req.originName or req.destinationName or req.originCoords or req.destCoords or req.corridorId == "CUSTOM"
+    )
+    if is_custom_route:
+        (orig_weather, _), (weather_data, weather_source), (base_transit_h, dist_km, routing_source) = await asyncio.gather(
+            _fetch_nh16_weather(orig_lat, orig_lon),
+            _fetch_nh16_weather(dest_lat, dest_lon),
+            _fetch_route_eta(orig_lat, orig_lon, dest_lat, dest_lon),
+        )
+        orig_t, orig_s = weather_service.extract_window_peaks(orig_weather, req.departureWindow)
+        dest_t, dest_s = weather_service.extract_window_peaks(weather_data, req.departureWindow)
+        peak_amb_c = max(orig_t, dest_t)
+        peak_solar = max(orig_s, dest_s)
+        peak_humidity = max(
+            weather_service.extract_peak_humidity(orig_weather),
+            weather_service.extract_peak_humidity(weather_data),
+        )
+    else:
+        (weather_data, weather_source), (base_transit_h, dist_km, routing_source) = await asyncio.gather(
+            _fetch_nh16_weather(dest_lat, dest_lon),
+            _fetch_route_eta(orig_lat, orig_lon, dest_lat, dest_lon),
+        )
+        peak_amb_c, peak_solar = weather_service.extract_window_peaks(weather_data, req.departureWindow)
+        peak_humidity = weather_service.extract_peak_humidity(weather_data)
+
+    route_label = f"{orig_label} -> {dest_label}" if is_custom_route else corridor["label"]
 
     ml_res = ml_predictor.predict(
         t_amb_c=peak_amb_c,
@@ -832,8 +876,25 @@ async def evaluate_pre_dispatch_api(req: PreDispatchEvalIn) -> dict[str, Any]:
         else (f"IMD Heat Advisory ({peak_amb_c:.1f}°C): {req.corridorId}" if peak_amb_c >= 38.0 else None)
     )
     _ = profile
+    # Layer 2/3 LightGBM P10/P50/P90 + Split CQR arrival temperature interval
+    route_duration_h = max(1.0, base_transit_h)
+    target_min = route_duration_h * 60.0
+    ode_arrival_c = phys_res.projected_trajectory[-1]["core_temp_c"] if phys_res.projected_trajectory else 4.2
+    for pt in phys_res.projected_trajectory:
+        if pt["t_min"] >= target_min:
+            ode_arrival_c = pt["core_temp_c"]
+            break
+    cqr_res = ml_predictor.predict_pre_dispatch_cqr(
+        t_amb_c=peak_amb_c,
+        humidity_pct=peak_humidity,
+        duration_hours=route_duration_h,
+        idling_factor=0.5 if req.departureWindow == "daytime" else 0.15,
+        packaging_tier=pkg_backend,
+        baseline_ode_core_c=ode_arrival_c,
+        spoilage_limit_c=profile.max_temp_c,
+    )
     return {
-        "key": f"{req.biologicId}|{req.corridorId}|{req.packagingTier}|{req.departureWindow}|{'valid' if req.nablValid else 'expired'}",
+        "key": f"{req.biologicId}|{req.corridorId}|{orig_label}|{dest_label}|{req.packagingTier}|{req.departureWindow}|{'valid' if req.nablValid else 'expired'}",
         "cleared": cleared,
         "verdictTitle": "NABL CALIBRATION LOCKED" if not req.nablValid else ("CLEARED FOR DISPATCH" if cleared else "DISPATCH BLOCKED"),
         "verdictDetail": f"{rta_low:.1f}h RTA {comp} {rtt_high:.1f}h Transit + {buffer_h:.1f}h Buffer",
@@ -844,13 +905,24 @@ async def evaluate_pre_dispatch_api(req: PreDispatchEvalIn) -> dict[str, Any]:
         "nablLockReason": None if req.nablValid else "ISO 17025 / NABL certificate expired — probe pairing blocked cryptographically",
         "weatherSource": weather_source,
         "routingSource": routing_source,
+        "origin": orig_label,
+        "destination": dest_label,
+        "routeDistanceKm": dist_km,
         "weather": {
             "peakAmbientC": peak_amb_c,
             "shortwaveIrradianceWm2": peak_solar,
+            "peakHumidityPct": peak_humidity,
             "imdAlertFlag": imd_alert,
-            "corridorLabel": corridor["label"],
+            "corridorLabel": route_label,
         },
         "holdoverComparison": holdover_rows,
+        "quantileP10C": cqr_res.p10_c,
+        "quantileP50C": cqr_res.p50_c,
+        "quantileP90C": cqr_res.p90_c,
+        "cqrQHat": cqr_res.cqr_q_hat,
+        "conformalIntervalC": [cqr_res.cqr_lower_c, cqr_res.cqr_upper_c],
+        "cqrDecision": cqr_res.decision,
+        "cqrMitigations": list(cqr_res.mitigations),
     }
 
 
