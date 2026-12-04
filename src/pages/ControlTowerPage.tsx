@@ -124,6 +124,17 @@ export function ControlTowerPage() {
     [shipments, statusFilter],
   );
 
+  const stackedCounts = useMemo(() => {
+    const locked = shipments.filter(
+      (s) => s.status === 'LOCKED' || s.freezeLocked,
+    ).length;
+    const atRisk = shipments.filter(
+      (s) => s.status === 'WARNING' && !s.freezeLocked,
+    ).length;
+    const safe = Math.max(0, shipments.length - locked - atRisk);
+    return { safe, atRisk, locked };
+  }, [shipments]);
+
   return (
     <div className="space-y-4">
       <h1 className="sr-only">Live Control Tower</h1>
@@ -179,27 +190,27 @@ export function ControlTowerPage() {
             <div
               className="h-full rounded-full bg-[#059669]"
               style={{
-                width: `${(filterCounts.SAFE / Math.max(1, shipments.length)) * 100}%`,
+                width: `${(stackedCounts.safe / Math.max(1, shipments.length)) * 100}%`,
               }}
-              title={`${filterCounts.SAFE} Safe`}
+              title={`${stackedCounts.safe} Safe`}
             />
             <div
               className="h-full rounded-full bg-[#D97706]"
               style={{
-                width: `${(filterCounts.AT_RISK / Math.max(1, shipments.length)) * 100}%`,
+                width: `${(stackedCounts.atRisk / Math.max(1, shipments.length)) * 100}%`,
               }}
-              title={`${filterCounts.AT_RISK} At-Risk`}
+              title={`${stackedCounts.atRisk} At-Risk`}
             />
             <div
               className="h-full rounded-full bg-[#DC2626]"
               style={{
-                width: `${(filterCounts.LOCKED / Math.max(1, shipments.length)) * 100}%`,
+                width: `${(stackedCounts.locked / Math.max(1, shipments.length)) * 100}%`,
               }}
-              title={`${filterCounts.LOCKED} Locked`}
+              title={`${stackedCounts.locked} Locked`}
             />
           </div>
           <p className="mt-1 text-[10.5px] text-slate-400 truncate">
-            {filterCounts.SAFE} Safe · {filterCounts.AT_RISK} At-Risk · {filterCounts.LOCKED} Locked
+            {stackedCounts.safe} Safe · {stackedCounts.atRisk} At-Risk · {stackedCounts.locked} Locked
           </p>
         </article>
 

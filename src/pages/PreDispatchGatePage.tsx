@@ -23,7 +23,7 @@ import type {
 } from '../api/types';
 import { HoldoverBarChart } from '../components/charts/HoldoverBarChart';
 import { useAppState } from '../context/AppStateContext';
-import { BIOLOGIC_LIST, getBiologicProfile } from '../data/biologics';
+import { BIOLOGIC_LIST, resolveBiologicProfileSafe } from '../data/biologics';
 import { CORRIDOR_METADATA } from '../data/corridors';
 import { cn } from '../lib/cn';
 
@@ -146,6 +146,16 @@ export function PreDispatchGatePage() {
           setEvaluation(nextEvaluation);
         }
       })
+      .catch((err: unknown) => {
+        if (evalSeqRef.current === seq) {
+          showToast(
+            err instanceof Error
+              ? err.message
+              : 'Unable to evaluate thermal pre-dispatch envelope',
+            'crimson',
+          );
+        }
+      })
       .finally(() => {
         if (evalSeqRef.current === seq) {
           setIsEvaluating(false);
@@ -153,12 +163,22 @@ export function PreDispatchGatePage() {
       });
   }, [biologicId, corridorId, packagingTier, departureWindow, nablValid, mode]);
 
-  const selectedBiologic = getBiologicProfile(biologicId);
+  const selectedBiologic = resolveBiologicProfileSafe(biologicId);
   const selectedCorridor = CORRIDOR_METADATA[corridorId];
   const requiredHours = evaluation.rttHighHours + evaluation.bufferHours;
   const nablLockActive = !nablValid || evaluation.nablLockActive;
   const isCleared = evaluation.cleared && !nablLockActive;
-  const canDispatch = isCleared && !isDispatching;
+  const canDispatch = isCleared && !isDispatching && !isEvaluating;
+
+  function syncNablSelection(nextValid: boolean) {
+    setNablValid(nextValid);
+    if (sensors.length > 0) {
+      const matchingProbe = sensors.find((s) => s.nablValid === nextValid);
+      if (matchingProbe) {
+        setSelectedSensorId(matchingProbe.sensorId);
+      }
+    }
+  }
 
   async function handleDispatch() {
     if (!canDispatch) {
@@ -180,8 +200,13 @@ export function PreDispatchGatePage() {
         'emerald',
       );
       navigate(`/shipments/${created.summary.id}`);
-    } catch {
-      showToast('Failed to dispatch shipment — please retry', 'crimson');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Failed to dispatch shipment — please retry',
+        'crimson',
+      );
       setIsDispatching(false);
     }
   }
@@ -261,7 +286,7 @@ export function PreDispatchGatePage() {
               <div className="absolute top-0 right-0 w-32 h-32 bg-gradient-to-br from-emerald-200/30 to-blue-200/30 rounded-full blur-3xl" />
               <h2 className="relative text-base font-black tracking-tight text-slate-900 flex items-center gap-2">
                 <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-500 to-emerald-600 shadow-lg shadow-emerald-500/20">
-                  <svg className="h-4 w-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <svg className="h-4 w-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
                   </svg>
                 </span>
@@ -311,7 +336,7 @@ export function PreDispatchGatePage() {
                 </div>
 
                 <div className="inline-flex items-center gap-1.5 tabular-telemetry rounded-xl border-2 border-blue-200 bg-gradient-to-r from-blue-50 to-cyan-50 px-3 py-1.5 shadow-sm">
-                  <svg className="h-3.5 w-3.5 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <svg className="h-3.5 w-3.5 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
                   </svg>
                   <span className="text-xs font-black text-blue-700">
@@ -484,7 +509,7 @@ export function PreDispatchGatePage() {
                 role="switch"
                 aria-checked={nablValid}
                 aria-label="Sensor NABL Lock"
-                onClick={() => setNablValid((prev) => !prev)}
+                onClick={() => syncNablSelection(!nablValid)}
                 className={cn(
                   'relative inline-flex items-center gap-2.5 rounded-xl border-2 px-4 py-3 text-xs font-bold transition-all duration-300 cursor-pointer shrink-0 shadow-sm hover:shadow-lg',
                   nablValid
@@ -551,7 +576,7 @@ export function PreDispatchGatePage() {
             <div className="relative z-10 px-5 py-4">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div className="flex items-center gap-2">
-                  <svg className="h-5 w-5 text-orange-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <svg className="h-5 w-5 text-orange-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 104 0 2 2 0 012-2h1.064M15 20.488V18a2 2 0 012-2h3.064M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                   </svg>
                   <h3 className="text-sm font-black uppercase tracking-wider text-slate-900">Live Route Conditions</h3>
@@ -603,7 +628,7 @@ export function PreDispatchGatePage() {
 
                   <div className="flex items-center gap-3">
                     <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-yellow-400 to-orange-400 shadow-lg shadow-yellow-500/30">
-                      <svg className="h-7 w-7 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <svg className="h-7 w-7 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
                       </svg>
                     </div>
@@ -686,7 +711,7 @@ export function PreDispatchGatePage() {
 
                   <button
                     type="button"
-                    onClick={() => setNablValid(true)}
+                    onClick={() => syncNablSelection(true)}
                     className="rounded-xl border-2 border-white/30 bg-white px-4 py-2.5 text-xs font-black uppercase tracking-wide text-red-700 hover:bg-red-50 transition-all duration-200 cursor-pointer shrink-0 shadow-lg"
                   >
                     Restore Valid NABL Calibration Probe
@@ -771,7 +796,7 @@ export function PreDispatchGatePage() {
                   </div>
 
                   <div className="flex items-center">
-                    <svg className="h-8 w-8 text-white/60" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <svg className="h-8 w-8 text-white/60" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d={isCleared ? "M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" : "M6 18L18 6M6 6l12 12"} />
                     </svg>
                   </div>
@@ -800,7 +825,7 @@ export function PreDispatchGatePage() {
                     <div className="flex items-center justify-between">
                       <div>
                         <h4 className="text-sm font-black uppercase tracking-wider text-slate-900 flex items-center gap-2">
-                          <svg className="h-5 w-5 text-slate-700" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <svg className="h-5 w-5 text-slate-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
                           </svg>
                           Thermal Cooling Runway Analysis
@@ -815,7 +840,7 @@ export function PreDispatchGatePage() {
                             : 'border-red-300 bg-gradient-to-r from-red-50 to-rose-50',
                         )}
                       >
-                        <svg className={cn("h-5 w-5", deltaHours >= 0 ? "text-emerald-600" : "text-red-600")} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <svg className={cn("h-5 w-5", deltaHours >= 0 ? "text-emerald-600" : "text-red-600")} fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d={deltaHours >= 0 ? "M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" : "M13 17h8m0 0V9m0 8l-8-8-4 4-6-6"} />
                         </svg>
                         <div className="text-left">
@@ -833,7 +858,15 @@ export function PreDispatchGatePage() {
                           <span className="font-black text-slate-700 uppercase tracking-wide">Box Thermal Holdover</span>
                           <span className="tabular-telemetry font-black text-slate-900">{evaluation.rtaLowHours.toFixed(1)}h</span>
                         </div>
-                        <div className="relative h-4 overflow-hidden rounded-xl bg-slate-200 shadow-inner">
+                        <div
+                          role="progressbar"
+                          aria-label="Box Thermal Holdover"
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={Math.round(boxPct)}
+                          aria-valuetext={`${evaluation.rtaLowHours.toFixed(1)}h`}
+                          className="relative h-4 overflow-hidden rounded-xl bg-slate-200 shadow-inner"
+                        >
                           <div
                             className={cn(
                               'absolute inset-y-0 left-0 rounded-xl shadow-lg transition-all duration-700 ease-out',
@@ -855,7 +888,15 @@ export function PreDispatchGatePage() {
                             {evaluation.rttHighHours.toFixed(1)}h + {evaluation.bufferHours.toFixed(1)}h = {requiredHours.toFixed(1)}h
                           </span>
                         </div>
-                        <div className="relative h-4 overflow-hidden rounded-xl bg-slate-200 shadow-inner">
+                        <div
+                          role="progressbar"
+                          aria-label="Trip Duration and Safety Buffer"
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={Math.round(transitPct + bufferPct)}
+                          aria-valuetext={`${requiredHours.toFixed(1)}h`}
+                          className="relative h-4 overflow-hidden rounded-xl bg-slate-200 shadow-inner"
+                        >
                           <div className="absolute inset-0 flex">
                             <div
                               className="bg-gradient-to-r from-slate-700 to-slate-800 shadow-md relative"
@@ -893,7 +934,7 @@ export function PreDispatchGatePage() {
               {!isCleared && !nablLockActive && (
                 <div className="mt-5 rounded-2xl border-2 border-white/30 bg-white/90 backdrop-blur-sm p-4 shadow-xl">
                   <div className="flex items-center gap-2 mb-3">
-                    <svg className="h-5 w-5 text-amber-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <svg className="h-5 w-5 text-amber-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M13 10V3L4 14h7v7l9-11h-7z" />
                     </svg>
                     <span className="text-sm font-black uppercase tracking-wider text-slate-900">
@@ -1014,7 +1055,7 @@ export function PreDispatchGatePage() {
                   <span className="relative z-10">
                     {isDispatching ? (
                       <>
-                        <svg className="animate-spin h-5 w-5 inline-block mr-2" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                        <svg className="animate-spin h-5 w-5 inline-block mr-2" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden="true">
                           <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
                           <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
                         </svg>
@@ -1023,7 +1064,7 @@ export function PreDispatchGatePage() {
                     ) : (
                       <>
                         Dispatch & Monitor Live
-                        <svg className="h-5 w-5 group-hover:translate-x-1 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <svg className="h-5 w-5 group-hover:translate-x-1 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M13 7l5 5m0 0l-5 5m5-5H6" />
                         </svg>
                       </>

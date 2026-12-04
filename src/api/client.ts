@@ -137,6 +137,19 @@ export function resetFallbackGuard(): void {
   fallbackNotified = false;
 }
 
+/** Typed HTTP error for 4xx client/validation/conflict responses that should not trigger Replay fallback. */
+export class ApiHttpError extends Error {
+  readonly status: number;
+  readonly detail: string;
+
+  constructor(status: number, detail: string) {
+    super(detail || `HTTP ${status}`);
+    this.name = 'ApiHttpError';
+    this.status = status;
+    this.detail = detail || `HTTP ${status}`;
+  }
+}
+
 async function fetchWithTimeout(url: string, init?: RequestInit): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -147,7 +160,27 @@ async function fetchWithTimeout(url: string, init?: RequestInit): Promise<Respon
       signal: controller.signal,
     });
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
+      let detail = `HTTP ${response.status}`;
+      try {
+        const text = await response.text();
+        if (text) {
+          try {
+            const parsed = JSON.parse(text) as { detail?: unknown };
+            if (typeof parsed.detail === 'string') {
+              detail = parsed.detail;
+            } else if (Array.isArray(parsed.detail) && parsed.detail.length > 0) {
+              detail = parsed.detail
+                .map((item: { msg?: string }) => item?.msg ?? JSON.stringify(item))
+                .join('; ');
+            }
+          } catch {
+            detail = text;
+          }
+        }
+      } catch {
+        // Ignore body read failures
+      }
+      throw new ApiHttpError(response.status, detail);
     }
     return response;
   } finally {
@@ -179,7 +212,14 @@ async function executeWithFallback<T>(
     const result = await liveRequest();
     fallbackNotified = false;
     return result;
-  } catch {
+  } catch (error) {
+    if (
+      error instanceof ApiHttpError &&
+      error.status >= 400 &&
+      error.status < 500
+    ) {
+      throw error;
+    }
     notifyFallbackOnce();
     return await replayFallback();
   } finally {
@@ -462,12 +502,19 @@ function mergeStressTestReplay(
     merged.summary.airTempC = lastPoint.evapAirC;
   }
 
+  const baseLocked = Boolean(
+    replaySnapshots.shipments.find((item) => item.id === id)?.freezeLocked,
+  );
+  const hardFreezeLockout =
+    scenario === 'reset' && baseLocked ? true : merged.hardFreezeLockout;
+  merged.hardFreezeLockout = hardFreezeLockout;
+
   const tamperActive =
     merged.antiTamper.doorLightState === 'OPEN / LIGHT' ||
     merged.antiTamper.compressorCurrentA === 0;
-  merged.summary.freezeLocked = merged.hardFreezeLockout;
+  merged.summary.freezeLocked = hardFreezeLockout;
   merged.summary.tamperAlert = tamperActive;
-  merged.summary.status = merged.hardFreezeLockout
+  merged.summary.status = hardFreezeLockout
     ? 'LOCKED'
     : merged.opsBanner?.severity === 'crimson' ||
         merged.opsBanner?.severity === 'amber'
@@ -477,6 +524,10 @@ function mergeStressTestReplay(
   if (patch.aci?.rtaIntervalHours) {
     merged.summary.rtaLowHours = patch.aci.rtaIntervalHours[0];
     merged.summary.rtaHours = patch.aci.rtaIntervalHours[0];
+  }
+
+  if (createdShipments.has(id)) {
+    createdShipments.set(id, cloneData(merged));
   }
 
   return merged;

@@ -33,7 +33,7 @@ import type {
   ShipmentSummary,
   StressScenarioId,
 } from '../api/types';
-import { getBiologicProfile } from '../data/biologics';
+import { resolveBiologicProfileSafe } from '../data/biologics';
 import { buildSignedAuditEntry, verifyHashChainLinkage } from '../lib/hashChain';
 
 /** Visual severity tone for global control-tower toast banners. */
@@ -122,7 +122,7 @@ function buildLsfoRouting(
     };
   }
 
-  const biologic = getBiologicProfile(biologicId);
+  const biologic = resolveBiologicProfileSafe(biologicId);
   if (biologic.lsfoEligibleWarm && torConsumedPct < 100) {
     return {
       lsfoEligible: true,
@@ -154,7 +154,7 @@ function buildEscalatedDossier(
 
   const biologicId: BiologicId =
     resolvedSummary?.biologicId ?? existingDossier?.biologicId ?? 'trastuzumab';
-  const biologicProfile = getBiologicProfile(biologicId);
+  const biologicProfile = resolveBiologicProfileSafe(biologicId);
   const freezeLocked = Boolean(
     resolvedDetail?.hardFreezeLockout ??
       resolvedSummary?.freezeLocked ??
@@ -239,7 +239,9 @@ export function AppStateProvider({
   const [toast, setToast] = useState<ToastNotification | null>(null);
 
   const modeRef = useRef<AppMode>(initialMode);
+  const modeSwitchEpochRef = useRef<number>(0);
   const activeShipmentIdRef = useRef<string>(DEFAULT_ACTIVE_SHIPMENT_ID);
+  const refreshSeqRef = useRef<number>(0);
   const toastIdRef = useRef<number>(0);
   const shipmentsRef = useRef<ShipmentSummary[]>([]);
   const kpisRef = useRef<ReplaySnapshotsData['kpis']>(DEFAULT_KPIS);
@@ -266,12 +268,18 @@ export function AppStateProvider({
   }, []);
 
   const refreshNetworkState = useCallback(async () => {
+    const seq = refreshSeqRef.current + 1;
+    refreshSeqRef.current = seq;
+    const epoch = modeSwitchEpochRef.current;
     setIsLoading(true);
     try {
       const [shipmentRes, nextQaQueue] = await Promise.all([
         getShipments(),
         getQaQueue(),
       ]);
+      if (seq !== refreshSeqRef.current || epoch !== modeSwitchEpochRef.current) {
+        return;
+      }
       shipmentsRef.current = shipmentRes.shipments;
       kpisRef.current = shipmentRes.kpis;
       qaQueueRef.current = nextQaQueue;
@@ -286,23 +294,34 @@ export function AppStateProvider({
         activeShipmentIdRef.current = nextActiveId;
         setActiveShipmentId(nextActiveId);
       }
+    } catch {
+      // Errors surfaced cleanly by API fallback handler or network toast
     } finally {
-      setIsLoading(false);
+      if (seq === refreshSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
   const setMode = useCallback(
     (nextMode: AppMode) => {
+      const prevMode = modeRef.current;
       modeRef.current = nextMode;
       setModeState(nextMode);
+      if (prevMode !== nextMode) {
+        modeSwitchEpochRef.current += 1;
+        shipmentDetailsRef.current = {};
+        setShipmentDetailsById({});
+      }
       if (nextMode === 'LIVE') {
         resetFallbackGuard();
       }
       if (import.meta.env.MODE !== 'test') {
-        void setBackendReplayMode(nextMode === 'REPLAY');
-        if (nextMode === 'LIVE') {
-          void refreshNetworkState();
-        }
+        void setBackendReplayMode(nextMode === 'REPLAY')
+          .catch(() => {})
+          .finally(() => {
+            void refreshNetworkState();
+          });
       }
     },
     [refreshNetworkState],
@@ -312,6 +331,8 @@ export function AppStateProvider({
     (reason: string) => {
       modeRef.current = 'REPLAY';
       setModeState('REPLAY');
+      shipmentDetailsRef.current = {};
+      setShipmentDetailsById({});
       showToast(reason, 'amber');
     },
     [showToast],
@@ -336,6 +357,8 @@ export function AppStateProvider({
 
     let ws: WebSocket | null = null;
     let refreshTimer: number | null = null;
+    let reconnectTimer: number | null = null;
+    let retryAttempt = 0;
     let closedByCleanup = false;
 
     const scheduleRefresh = () => {
@@ -352,6 +375,9 @@ export function AppStateProvider({
         if (activeId) {
           void getShipmentDetail(activeId)
             .then((detail) => {
+              if (modeRef.current !== 'LIVE') {
+                return;
+              }
               const nextDetails = {
                 ...shipmentDetailsRef.current,
                 [activeId]: detail,
@@ -364,24 +390,46 @@ export function AppStateProvider({
       }, 350);
     };
 
-    try {
-      ws = new WebSocket(getWsLiveUrl());
-      ws.onmessage = () => {
-        scheduleRefresh();
-      };
-      ws.onerror = () => {
-        if (!closedByCleanup) {
+    const connectSocket = () => {
+      if (closedByCleanup || modeRef.current !== 'LIVE') {
+        return;
+      }
+      try {
+        ws = new WebSocket(getWsLiveUrl());
+        ws.onopen = () => {
+          retryAttempt = 0;
+        };
+        ws.onmessage = () => {
+          scheduleRefresh();
+        };
+        ws.onerror = () => {
           ws?.close();
-        }
-      };
-    } catch {
-      // Ignore WS connection errors; REST fallback handles offline resilience
-    }
+        };
+        ws.onclose = () => {
+          if (
+            !closedByCleanup &&
+            modeRef.current === 'LIVE' &&
+            retryAttempt < 5
+          ) {
+            const delayMs = Math.min(15_000, 1_000 * 2 ** retryAttempt);
+            retryAttempt += 1;
+            reconnectTimer = window.setTimeout(connectSocket, delayMs);
+          }
+        };
+      } catch {
+        // Ignore WS connection errors; REST fallback handles offline resilience
+      }
+    };
+
+    connectSocket();
 
     return () => {
       closedByCleanup = true;
       if (refreshTimer !== null) {
         window.clearTimeout(refreshTimer);
+      }
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
       }
       ws?.close();
     };
@@ -493,55 +541,79 @@ export function AppStateProvider({
     setQaQueue(nextQueue);
     setActiveShipmentId(shipmentId);
 
-    if (modeRef.current === 'LIVE') {
-      void escalateShipment(shipmentId, undefined, nextDossier)
-        .then(({ dossier }) => {
+    const buildGenesisAndPersist = async () => {
+      let seededDossier = nextDossier;
+      if (seededDossier.hashChain.length === 0) {
+        const eventType = seededDossier.freezeLocked
+          ? 'MANDATORY_FREEZE_QUARANTINE'
+          : 'LSFO_QA_QUARANTINE_HOLD';
+        const auditSummary = seededDossier.freezeLocked
+          ? seededDossier.lsfoRoutingText
+          : `Escalated to EU Annex 16 QA Quarantine: ${seededDossier.lsfoRoutingText}`;
+        try {
+          const entry = await buildSignedAuditEntry([], eventType, auditSummary);
+          const nextChain = [entry];
+          seededDossier = {
+            ...seededDossier,
+            hashChain: nextChain,
+            chainIntegrityVerified: verifyHashChainLinkage(nextChain),
+          };
+          const current = qaQueueRef.current;
+          const target = current.find((item) => item.shipmentId === shipmentId);
+          if (
+            target &&
+            target.status === 'PENDING_QA' &&
+            target.hashChain.length === 0
+          ) {
+            const updatedQueue = current.map((item) =>
+              item.shipmentId === shipmentId
+                ? {
+                    ...item,
+                    hashChain: nextChain,
+                    chainIntegrityVerified: seededDossier.chainIntegrityVerified,
+                  }
+                : item,
+            );
+            qaQueueRef.current = updatedQueue;
+            setQaQueue(updatedQueue);
+          }
+        } catch {
+          // Non-fatal in restricted crypto environments
+        }
+      }
+
+      if (modeRef.current === 'LIVE') {
+        try {
+          const { dossier } = await escalateShipment(
+            shipmentId,
+            undefined,
+            seededDossier,
+          );
           const exists = qaQueueRef.current.some(
             (item) => item.shipmentId === shipmentId,
           );
+          const mergedDossier =
+            dossier.hashChain.length > 0 || seededDossier.hashChain.length === 0
+              ? dossier
+              : {
+                  ...dossier,
+                  hashChain: seededDossier.hashChain,
+                  chainIntegrityVerified: seededDossier.chainIntegrityVerified,
+                };
           const syncedQueue = exists
             ? qaQueueRef.current.map((item) =>
-                item.shipmentId === shipmentId ? dossier : item,
+                item.shipmentId === shipmentId ? mergedDossier : item,
               )
-            : [dossier, ...qaQueueRef.current];
+            : [mergedDossier, ...qaQueueRef.current];
           qaQueueRef.current = syncedQueue;
           setQaQueue(syncedQueue);
-        })
-        .catch(() => {});
-    }
-
-    if (nextDossier.hashChain.length === 0) {
-      const eventType = nextDossier.freezeLocked
-        ? 'MANDATORY_FREEZE_QUARANTINE'
-        : 'LSFO_QA_QUARANTINE_HOLD';
-      const auditSummary = nextDossier.freezeLocked
-        ? nextDossier.lsfoRoutingText
-        : `Escalated to EU Annex 16 QA Quarantine: ${nextDossier.lsfoRoutingText}`;
-
-      void buildSignedAuditEntry([], eventType, auditSummary).then((entry) => {
-        const current = qaQueueRef.current;
-        const target = current.find((item) => item.shipmentId === shipmentId);
-        if (
-          !target ||
-          target.status !== 'PENDING_QA' ||
-          target.hashChain.length > 0
-        ) {
-          return;
+        } catch {
+          // Escalation fallback handled cleanly by optimistic queue entry
         }
-        const nextChain = [entry];
-        const updatedQueue = current.map((item) =>
-          item.shipmentId === shipmentId
-            ? {
-                ...item,
-                hashChain: nextChain,
-                chainIntegrityVerified: verifyHashChainLinkage(nextChain),
-              }
-            : item,
-        );
-        qaQueueRef.current = updatedQueue;
-        setQaQueue(updatedQueue);
-      });
-    }
+      }
+    };
+
+    void buildGenesisAndPersist();
   }, []);
 
   const signOffQaBatch = useCallback(

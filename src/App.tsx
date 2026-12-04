@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import type { AppMode } from './api/types';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { AppShell } from './components/layout/AppShell';
 import { AppStateProvider } from './context/AppStateContext';
 import { ControlTowerPage } from './pages/ControlTowerPage';
@@ -38,11 +39,13 @@ export interface AppProps {
  */
 export function App({ initialMode = 'LIVE' }: AppProps) {
   return (
-    <AppStateProvider initialMode={initialMode}>
-      <BrowserRouter>
-        <AppRoutes />
-      </BrowserRouter>
-    </AppStateProvider>
+    <ErrorBoundary>
+      <AppStateProvider initialMode={initialMode}>
+        <BrowserRouter>
+          <AppRoutes />
+        </BrowserRouter>
+      </AppStateProvider>
+    </ErrorBoundary>
   );
 }
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import threading
@@ -132,11 +133,14 @@ async def fetch_weather_async(
         return data, "replay_snapshot_cache"
 
     if use_cache:
-        cached = _read_cached_entry(lat, lon, redis_store=redis_store)
+        cached = await asyncio.to_thread(_read_cached_entry, lat, lon, redis_store=redis_store)
         if cached is not None:
             return cached
 
-    if not circuit_breaker.allow_request("open_meteo", redis_store=redis_store):
+    allowed = await asyncio.to_thread(
+        circuit_breaker.allow_request, "open_meteo", redis_store=redis_store
+    )
+    if not allowed:
         return _load_static_fallback()
 
     url = _open_meteo_url(lat, lon)
@@ -146,12 +150,26 @@ async def fetch_weather_async(
             resp.raise_for_status()
             data = resp.json()
             if _valid_weather_payload(data):
-                circuit_breaker.record_success("open_meteo", redis_store=redis_store)
+                await asyncio.to_thread(
+                    circuit_breaker.record_success, "open_meteo", redis_store=redis_store
+                )
                 if use_cache:
-                    _write_cached_entry(lat, lon, data, "open_meteo_live", redis_store=redis_store)
+                    await asyncio.to_thread(
+                        _write_cached_entry,
+                        lat,
+                        lon,
+                        data,
+                        "open_meteo_live",
+                        redis_store=redis_store,
+                    )
                 return data, "open_meteo_live"
+            await asyncio.to_thread(
+                circuit_breaker.record_failure, "open_meteo", redis_store=redis_store
+            )
     except Exception:
-        circuit_breaker.record_failure("open_meteo", redis_store=redis_store)
+        await asyncio.to_thread(
+            circuit_breaker.record_failure, "open_meteo", redis_store=redis_store
+        )
 
     return _load_static_fallback()
 
@@ -220,11 +238,26 @@ def extract_current_conditions(
             return t_val, max(0.0, s_val)
 
     hourly = weather_data.get("hourly") or {}
-    temps = [float(v) for v in (hourly.get("temperature_2m") or [])[:24] if v is not None]
-    solars = [float(v) for v in (hourly.get("shortwave_radiation") or [])[:24] if v is not None]
-    idx = int(hour_of_day) % len(temps) if temps else 0
-    t_out = temps[idx] if temps else 38.0
-    s_out = solars[idx % len(solars)] if solars else (750.0 if 8 <= hour_of_day <= 17 else 0.0)
+    raw_temps = list((hourly.get("temperature_2m") or [])[:24])
+    raw_solars = list((hourly.get("shortwave_radiation") or [])[:24])
+    valid_temps = [float(v) for v in raw_temps if v is not None]
+    valid_solars = [float(v) for v in raw_solars if v is not None]
+
+    t_out = 38.0
+    if raw_temps:
+        raw_t = raw_temps[int(hour_of_day) % len(raw_temps)]
+        if raw_t is not None:
+            t_out = float(raw_t)
+        elif valid_temps:
+            t_out = valid_temps[int(hour_of_day) % len(valid_temps)]
+
+    s_out = 750.0 if 8 <= hour_of_day <= 17 else 0.0
+    if raw_solars:
+        raw_s = raw_solars[int(hour_of_day) % len(raw_solars)]
+        if raw_s is not None:
+            s_out = float(raw_s)
+        elif valid_solars:
+            s_out = valid_solars[int(hour_of_day) % len(valid_solars)]
     return t_out, max(0.0, s_out)
 
 

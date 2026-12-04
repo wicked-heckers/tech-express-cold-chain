@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReplaySnapshotsData, ShipmentSummary } from '../../../api/types';
 import { OFFLINE_MAP_STYLE } from '../../../data/corridors';
@@ -427,5 +427,59 @@ describe('CorridorMap', () => {
     fireEvent.click(screen.getByRole('switch', { name: /4G Dead Zones/i }));
     expect(screen.queryByTestId('map-popup')).not.toBeInTheDocument();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('resets mapErrored on mode change and dismisses active popup when clicking empty map canvas', () => {
+    vi.stubEnv('VITE_MAPBOX_TOKEN', 'pk.test_live_mapbox_token_123');
+
+    const { rerender } = render(
+      <CorridorMap
+        shipments={SAMPLE_SHIPMENTS}
+        onSelectShipment={vi.fn()}
+        mode="LIVE"
+      />,
+    );
+
+    expect(screen.getByTestId('mapbox-map')).toHaveAttribute(
+      'data-map-style',
+      'mapbox://styles/mapbox/light-v11',
+    );
+
+    fireEvent.click(screen.getByTestId('trigger-map-error'));
+    expect(screen.getByTestId('mapbox-map')).toHaveAttribute(
+      'data-map-style',
+      OFFLINE_MAP_STYLE.name,
+    );
+
+    rerender(
+      <CorridorMap
+        shipments={SAMPLE_SHIPMENTS}
+        onSelectShipment={vi.fn()}
+        mode="REPLAY"
+      />,
+    );
+    rerender(
+      <CorridorMap
+        shipments={SAMPLE_SHIPMENTS}
+        onSelectShipment={vi.fn()}
+        mode="LIVE"
+      />,
+    );
+
+    expect(screen.getByTestId('mapbox-map')).toHaveAttribute(
+      'data-map-style',
+      'mapbox://styles/mapbox/light-v11',
+    );
+
+    // Open a popup then click empty canvas -> popup closes
+    fireEvent.click(
+      screen.getByRole('button', { name: /Tata Medical Center Kolkata/i }),
+    );
+    expect(screen.getByTestId('map-popup')).toBeInTheDocument();
+
+    act(() => {
+      mapMockState.lastProps?.onClick?.({ features: [] });
+    });
+    expect(screen.queryByTestId('map-popup')).not.toBeInTheDocument();
   });
 });

@@ -194,6 +194,9 @@ def compute_time_weighted_mkt(readings: list[tuple[float, float]]) -> float:
         weighted_sum += w * math.exp(-ea_over_r / kelvin)
         total_weight += w
     mean_exp = weighted_sum / total_weight
+    if not math.isfinite(mean_exp) or mean_exp <= 0.0:
+        linear_mean = sum(float(t) * max(0.01, float(w)) for t, w in readings) / total_weight
+        return round(linear_mean, 2)
     mkt_kelvin = ea_over_r / (-math.log(mean_exp))
     return round(mkt_kelvin - KELVIN_OFFSET, 2)
 
@@ -594,6 +597,7 @@ def evaluate_batch_state(
     shap_reason: str = "physics_ode_nominal",
     non_thermal_excursion: bool = False,
     door_duration_min: float = 0.0,
+    max_gap_minutes: float | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, str]], list[str]]:
     """
     Evaluate molecule TOR state machine, hard-freeze lockout, and Dynamic LSFO.
@@ -881,6 +885,14 @@ def evaluate_batch_state(
             )
         )
 
+    if prev_lane == "AUDIT_HOLD" and release_lane == "ZERO_TOUCH":
+        release_lane = "AUDIT_HOLD"
+        if status == "SAFE":
+            status = "WARNING"
+
+    prev_max_gap = float(prev_state.get("max_gap_minutes", 0.0)) if prev_state else 0.0
+    resolved_max_gap = round(max(prev_max_gap, float(max_gap_minutes or 0.0)), 2)
+
     new_status = {
         "batch_id": batch_id,
         "drug_name": profile.name,
@@ -892,5 +904,6 @@ def evaluate_batch_state(
         "status": status,
         "release_lane": release_lane,
         "lsfo_priority": lsfo_priority,
+        "max_gap_minutes": resolved_max_gap,
     }
     return new_status, alerts_to_create, alerts_to_resolve

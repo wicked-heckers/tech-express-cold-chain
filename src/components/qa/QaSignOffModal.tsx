@@ -44,7 +44,9 @@ export function QaSignOffModal({
   const officerInputId = useId();
   const licenseInputId = useId();
   const noteInputId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const latestDossierRef = useRef(dossier);
   latestDossierRef.current = dossier;
 
@@ -61,6 +63,10 @@ export function QaSignOffModal({
     if (!isOpen) {
       return;
     }
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     setQaOfficerName('');
     setQpLicenseId('CDSCO-QP-LIVE');
     setDisposition(resolveInitialDisposition(latestDossierRef.current));
@@ -71,7 +77,14 @@ export function QaSignOffModal({
     const frame = requestAnimationFrame(() => {
       nameInputRef.current?.focus();
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      const triggerEl = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (triggerEl && triggerEl.isConnected) {
+        triggerEl.focus();
+      }
+    };
   }, [isOpen, dossier.shipmentId]);
 
   useEffect(() => {
@@ -101,6 +114,27 @@ export function QaSignOffModal({
     if (event.key === 'Escape' && !isSubmitting) {
       event.stopPropagation();
       onClose();
+      return;
+    }
+
+    if (event.key === 'Tab' && dialogRef.current) {
+      const focusable = Array.from(
+        dialogRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      if (focusable.length === 0) {
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     }
   };
 
@@ -109,9 +143,9 @@ export function QaSignOffModal({
     const trimmedName = qaOfficerName.trim();
     const trimmedNote = justification.trim();
 
-    if (!trimmedName) {
+    if (trimmedName.length < 2) {
       setValidationError(
-        'QA Officer Name is required for 21 CFR Part 11 attribution.',
+        'QA Officer Name must be at least 2 characters for 21 CFR Part 11 attribution.',
       );
       return;
     }
@@ -158,6 +192,7 @@ export function QaSignOffModal({
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

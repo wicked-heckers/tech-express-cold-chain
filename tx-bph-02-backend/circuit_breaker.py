@@ -21,6 +21,7 @@ class AsyncCircuitBreaker:
         self._failures: dict[str, int] = {}
         self._opened_at: dict[str, float] = {}
         self._state: dict[str, str] = {}
+        self._half_open_in_flight: dict[str, bool] = {}
 
     def get_state(self, provider: str) -> str:
         with self._lock:
@@ -29,14 +30,21 @@ class AsyncCircuitBreaker:
                 opened = self._opened_at.get(provider, 0.0)
                 if (time.monotonic() - opened) >= self.recovery_timeout_sec:
                     self._state[provider] = "HALF_OPEN"
+                    self._half_open_in_flight[provider] = False
                     return "HALF_OPEN"
             return state
 
     def allow_request(self, provider: str, redis_store: Any = None) -> bool:
-        state = self.get_state(provider)
-        if state == "OPEN":
-            return False
-        if redis_store is not None and state == "CLOSED":
+        with self._lock:
+            state = self.get_state(provider)
+            if state == "OPEN":
+                return False
+            if state == "HALF_OPEN":
+                if self._half_open_in_flight.get(provider, False):
+                    return False
+                self._half_open_in_flight[provider] = True
+                return True
+        if redis_store is not None:
             cached = redis_store.get_json_cache(f"txbph02:cb:{provider}:state")
             if cached and cached.get("state") == "OPEN":
                 return False
@@ -47,6 +55,7 @@ class AsyncCircuitBreaker:
             self._failures[provider] = 0
             self._opened_at.pop(provider, None)
             self._state[provider] = "CLOSED"
+            self._half_open_in_flight[provider] = False
         if redis_store is not None and hasattr(redis_store, "set_json_cache"):
             redis_store.set_json_cache(
                 f"txbph02:cb:{provider}:state",
@@ -56,6 +65,7 @@ class AsyncCircuitBreaker:
 
     def record_failure(self, provider: str, redis_store: Any = None) -> str:
         with self._lock:
+            self._half_open_in_flight[provider] = False
             count = self._failures.get(provider, 0) + 1
             self._failures[provider] = count
             if count >= self.failure_threshold:
@@ -76,7 +86,9 @@ class AsyncCircuitBreaker:
                 self._failures.clear()
                 self._opened_at.clear()
                 self._state.clear()
+                self._half_open_in_flight.clear()
             else:
                 self._failures.pop(provider, None)
                 self._opened_at.pop(provider, None)
                 self._state.pop(provider, None)
+                self._half_open_in_flight.pop(provider, None)

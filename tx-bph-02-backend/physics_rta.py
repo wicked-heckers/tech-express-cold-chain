@@ -63,7 +63,13 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     phi1, phi2 = math.radians(lat1), math.radians(lat2)
     d_phi = math.radians(lat2 - lat1)
     d_lambda = math.radians(lon2 - lon1)
-    a = math.sin(d_phi / 2.0) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2.0) ** 2
+    a = max(
+        0.0,
+        min(
+            1.0,
+            math.sin(d_phi / 2.0) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2.0) ** 2,
+        ),
+    )
     return 2.0 * r_km * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
 
 
@@ -114,7 +120,15 @@ def classify_regime(
     4. PROBE_GAMING: |air_temp - core_temp| > 8.0 or |rear_temp - air_temp| > 8.0 while sealed
     5. LIGHT_TAMPER: light_exposed == 1 & door_open == 0
     6. NOMINAL: normal operation
+    7. SENSOR_FAULT: disconnected probe sentinel (<= -50C)
     """
+    if (
+        air_temp <= -50.0
+        or core_temp <= -50.0
+        or (rear_temp is not None and rear_temp <= -50.0)
+    ):
+        return "SENSOR_FAULT"
+
     if (
         packaging_tier == "ACTIVE_REEFER"
         and fan_amps < 0.1
@@ -284,15 +298,19 @@ def compute_physics_residual(
     params = PACKAGING_PARAMS.get(packaging_tier, PACKAGING_PARAMS["EPS_GEL"])
     ua_wall = params["ua_wall"] * max(0.5, delta_k_asset)
     ua_pack = params["ua_pack"]
-    t_sol_air = compute_sol_air_temp(t_amb_c, solar_w_m2)
+    t_boundary = (
+        compute_sol_air_temp(t_amb_c, solar_w_m2)
+        if packaging_tier == "ACTIVE_REEFER"
+        else compute_van_cabin_temp(t_amb_c, solar_w_m2)
+    )
     cooling_w = params["reefer_cooling_w"] if (packaging_tier == "ACTIVE_REEFER" and fan_amps >= 0.1 and door_open == 0) else 0.0
     door_w = 180.0 if door_open == 1 else 0.0
 
     d_air_per_sec, _ = _reefer_derivatives(
         prev_air_temp,
         core_temp,
-        t_amb_c,
-        t_sol_air,
+        t_amb_c if packaging_tier == "ACTIVE_REEFER" else t_boundary,
+        t_boundary,
         ua_wall,
         ua_pack,
         params["c_air"],

@@ -1,8 +1,9 @@
-import { useId, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   Lock,
+  Menu,
   ShieldAlert,
   X,
 } from 'lucide-react';
@@ -60,16 +61,41 @@ function resolveRouteContextLabel(pathname: string): string {
   return 'Live Control Tower';
 }
 
+export interface TopStatusBarProps {
+  onOpenMobileNav?: () => void;
+  mobileNavOpen?: boolean;
+}
+
 /**
  * Persistent top telemetry status bar with Eastern India network indicator,
  * frozen EU GMP Draft Annex 22 governance pill, LIVE/REPLAY toggle, and
  * non-blocking dismissible toast banner.
  */
-export function TopStatusBar() {
+export function TopStatusBar({
+  onOpenMobileNav,
+  mobileNavOpen = false,
+}: TopStatusBarProps = {}) {
   const { mode, setMode, toast, dismissToast } = useAppState();
   const { pathname } = useLocation();
   const [tooltipOpen, setTooltipOpen] = useState(false);
+  const tooltipContainerRef = useRef<HTMLDivElement>(null);
   const tooltipId = useId();
+
+  useEffect(() => {
+    if (!tooltipOpen) {
+      return;
+    }
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        tooltipContainerRef.current &&
+        !tooltipContainerRef.current.contains(event.target as Node)
+      ) {
+        setTooltipOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', handlePointerDown);
+    return () => window.removeEventListener('pointerdown', handlePointerDown);
+  }, [tooltipOpen]);
 
   const contextLabel = resolveRouteContextLabel(pathname);
   const isLive = mode === 'LIVE';
@@ -84,8 +110,19 @@ export function TopStatusBar() {
 
   return (
     <>
-      <header className="h-14 shrink-0 border-b border-slate-200/70 bg-white/85 backdrop-blur-md px-5 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="h-14 shrink-0 border-b border-slate-200/70 bg-white/85 backdrop-blur-md px-4 sm:px-5 flex items-center justify-between gap-3 sm:gap-4">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+          {onOpenMobileNav ? (
+            <button
+              type="button"
+              aria-label="Open navigation menu"
+              aria-expanded={mobileNavOpen}
+              onClick={onOpenMobileNav}
+              className="md:hidden inline-flex h-11 w-11 -ml-2 items-center justify-center rounded-xl text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+            >
+              <Menu className="h-5 w-5" aria-hidden="true" />
+            </button>
+          ) : null}
           <span className="text-[14px] font-bold tracking-tight text-slate-900 truncate">
             {contextLabel}
           </span>
@@ -117,18 +154,21 @@ export function TopStatusBar() {
 
         <div className="flex items-center gap-2.5 shrink-0">
           <div
+            ref={tooltipContainerRef}
             className="relative"
             onMouseEnter={() => setTooltipOpen(true)}
             onMouseLeave={() => setTooltipOpen(false)}
           >
             <button
               type="button"
+              aria-expanded={tooltipOpen}
               aria-describedby={tooltipOpen ? tooltipId : undefined}
+              onClick={() => setTooltipOpen((prev) => !prev)}
               onFocus={() => setTooltipOpen(true)}
               onBlur={() => setTooltipOpen(false)}
               onKeyDown={handlePillKeyDown}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-full border border-slate-200/80 bg-slate-100/80 px-3 py-1 text-[11.5px] font-medium text-slate-700 transition-all duration-200 whitespace-nowrap',
+                'inline-flex items-center gap-1.5 rounded-full border border-slate-200/80 bg-slate-100/80 px-3 py-1.5 text-[11.5px] font-medium text-slate-700 transition-all duration-200 whitespace-nowrap',
                 'hover:border-slate-300 hover:bg-white hover:shadow-xs',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 focus-visible:ring-offset-2',
               )}

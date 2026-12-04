@@ -114,3 +114,36 @@ export function getBiologicProfile(id: BiologicId): BiologicProfile {
   }
   return profile;
 }
+
+const EXTRA_BIOLOGIC_PROFILES: Record<string, BiologicProfile> = {
+  bevacizumab: {
+    id: 'trastuzumab',
+    name: 'Bevacizumab',
+    biologicClass: 'Anti-VEGF Monoclonal Antibody',
+    nominalRangeC: [2, 8],
+    freezeLockoutLabel: '< 0°C',
+    freezeThresholdC: 0,
+    validatedTorEnvelope: 'Single-period up to 48h at ≤ 25°C',
+    torBudgetHours: 48,
+    nonThermalFlags: ['Avoid freezing', 'Protect from light'],
+    lsfoEligibleWarm: true,
+  },
+};
+
+/**
+ * Runtime-safe lookup supporting additional backend-registered molecules (e.g., Bevacizumab)
+ * and returning a conservative 2-8C biologic fallback instead of throwing during UI rendering.
+ */
+export function resolveBiologicProfileSafe(id: string): BiologicProfile {
+  const normalized = id.trim().toLowerCase() as BiologicId;
+  if (BIOLOGICS[normalized]) {
+    return BIOLOGICS[normalized];
+  }
+  if (EXTRA_BIOLOGIC_PROFILES[normalized]) {
+    return EXTRA_BIOLOGIC_PROFILES[normalized];
+  }
+  return {
+    ...BIOLOGICS.trastuzumab,
+    name: id || 'Biologic Consignment',
+  };
+}

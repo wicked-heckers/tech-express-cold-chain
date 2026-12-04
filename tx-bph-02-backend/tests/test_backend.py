@@ -2109,3 +2109,403 @@ def test_task032_live_unit_economics_and_portfolio_kpi(isolated_db: str) -> None
         assert ebody["liveFleet"]["totalTelemetryRecords"] >= 2
         assert "protectedValueInr" in ebody["liveFleet"]
         assert "alertSuppressionPct" in ebody["liveFleet"]
+
+
+def test_task034_telemetry_series_matches_three_zone_chart_contract(isolated_db: str) -> None:
+    from main import app
+
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/shipments",
+            json={
+                "biologicId": "trastuzumab",
+                "corridorId": "NH-16",
+                "packagingTier": "vip_pcm_5c",
+                "departureWindow": "daytime",
+                "nablValid": True,
+            },
+        )
+        assert created.status_code == 200
+        series = created.json()["telemetrySeries"]
+        assert len(series) >= 1
+        pt = series[-1]
+        for key in ("timeLabel", "hourOffset", "evapAirC", "glycolCoreC", "rearDoorZoneC", "roofSolAirC"):
+            assert key in pt, f"Missing TelemetryPoint key: {key}"
+            if key != "timeLabel":
+                assert isinstance(pt[key], (int, float))
+
+
+def test_task035_watchdog_linear_audit_hold_max_gap_and_ooo_replay(isolated_db: str) -> None:
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+    from pathlib import Path
+    from database import escalate_batch_to_qa, get_active_alerts, get_batch_status
+    from main import app
+    from watchdog import check_dead_reckoning_once
+
+    dockerfile_text = (Path(__file__).resolve().parent.parent / "Dockerfile").read_text(encoding="utf-8")
+    assert '"--workers", "1"' in dockerfile_text
+
+    t0 = (datetime.now(timezone.utc) - timedelta(minutes=30)).isoformat()
+    with TestClient(app) as client:
+        client.post(
+            "/telemetry",
+            json={
+                "batch_id": "WDOG-LINEAR-01",
+                "timestamp": t0,
+                "air_temp": 5.0,
+                "core_temp": 4.4,
+                "fan_amps": 1.15,
+                "door_open": 0,
+                "light_exposed": 0,
+                "shock_g": 5.2,
+                "lat": 20.4625,
+                "lon": 85.8830,
+                "drug_name": "Adalimumab",
+                "packaging_tier": "ACTIVE_REEFER",
+            },
+        )
+        with get_session(isolated_db) as session:
+            escalate_batch_to_qa(session, "WDOG-LINEAR-01")
+
+        # Repeated watchdog calls must not decay quadratically or clobber AUDIT_HOLD
+        asyncio.run(check_dead_reckoning_once(silence_threshold_min=15.0))
+        with get_session(isolated_db) as session:
+            bs1 = get_batch_status(session, "WDOG-LINEAR-01")
+            assert bs1 is not None
+            assert bs1["release_lane"] == "AUDIT_HOLD"
+            rta1 = float(bs1["rta_hours_low"])
+
+        asyncio.run(check_dead_reckoning_once(silence_threshold_min=15.0))
+        asyncio.run(check_dead_reckoning_once(silence_threshold_min=15.0))
+        with get_session(isolated_db) as session:
+            bs2 = get_batch_status(session, "WDOG-LINEAR-01")
+            assert bs2 is not None
+            assert abs(float(bs2["rta_hours_low"]) - rta1) < 0.1
+
+        # Reconnect packet must preserve max_gap_minutes (>= 29.0) rather than wiping to 0.0
+        t1 = datetime.now(timezone.utc).isoformat()
+        client.post(
+            "/telemetry",
+            json={
+                "batch_id": "WDOG-LINEAR-01",
+                "timestamp": t1,
+                "air_temp": 5.0,
+                "core_temp": 4.4,
+                "fan_amps": 1.15,
+                "door_open": 0,
+                "light_exposed": 0,
+                "lat": 20.4625,
+                "lon": 85.8830,
+                "drug_name": "Adalimumab",
+                "packaging_tier": "ACTIVE_REEFER",
+            },
+        )
+        with get_session(isolated_db) as session:
+            bs3 = get_batch_status(session, "WDOG-LINEAR-01")
+            assert bs3 is not None
+            assert float(bs3["max_gap_minutes"]) >= 29.0
+
+        # Out-of-order replay packet must preserve NON_THERMAL_EXCURSION alert
+        t_ooo = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+        client.post(
+            "/telemetry",
+            json={
+                "batch_id": "WDOG-LINEAR-01",
+                "timestamp": t_ooo,
+                "air_temp": 5.0,
+                "core_temp": 4.4,
+                "fan_amps": 1.15,
+                "door_open": 0,
+                "light_exposed": 0,
+                "lat": 20.4625,
+                "lon": 85.8830,
+                "drug_name": "Adalimumab",
+                "packaging_tier": "ACTIVE_REEFER",
+                "is_offline_sync": True,
+            },
+        )
+        with get_session(isolated_db) as session:
+            alerts = {a["alert_type"] for a in get_active_alerts(session, "WDOG-LINEAR-01")}
+            assert "NON_THERMAL_EXCURSION" in alerts
+
+
+def test_task036_unified_dossier_hash_chain_guard_and_prod_demo_guard(
+    isolated_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy import update
+    from config import Settings
+    from database import telemetry_logs
+    from main import app, validate_production_config
+
+    bad_demo_prod = Settings(
+        env="production",
+        device_api_key="prod-device-secret-99",
+        qa_api_key="prod-qa-secret-99",
+        cors_allow_origins="https://dashboard.example.com",
+        allow_demo_endpoints=True,
+    )
+    with pytest.raises(RuntimeError, match="ALLOW_DEMO_ENDPOINTS"):
+        validate_production_config(bad_demo_prod)
+
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/shipments",
+            json={
+                "biologicId": "adalimumab",
+                "corridorId": "NH-16",
+                "packagingTier": "vip_pcm_5c",
+                "departureWindow": "daytime",
+                "nablValid": True,
+            },
+        )
+        assert created.status_code == 200
+        ship_id = created.json()["summary"]["id"]
+
+        client.post(f"/api/shipments/{ship_id}/escalate", json={})
+        sign = client.post(
+            f"/api/qa/{ship_id}/sign-off",
+            json={
+                "qaOfficerName": "Dr. K. Verma (QP)",
+                "qpLicenseId": "CDSCO-QP-36",
+                "disposition": "APPROVE_LSFO",
+                "justification": "Thermal envelope verified nominal for LSFO release.",
+            },
+        )
+        assert sign.status_code == 200
+        sjson = sign.json()
+        assert sjson["signedEntry"]["prevHash"] != sjson["signedEntry"]["sha256Hash"]
+        assert sjson["dossier"]["hashChain"][-1]["eventType"] == "QA_ESIGNATURE"
+
+        # GET /audit-dossier/{id} MUST validate the frontend signature cleanly
+        ad = client.get(f"/audit-dossier/{ship_id}")
+        assert ad.status_code == 200
+        assert ad.json()["qa_qp_signoff_block"]["signature_valid_for_current_state"] is True
+
+        # Tamper DB -> verify RELEASED / APPROVE_LSFO is blocked 409 on broken hash chain
+        with get_session(isolated_db) as session:
+            session.execute(
+                update(telemetry_logs).where(telemetry_logs.c.batch_id == ship_id).values(core_temp=99.9)
+            )
+        tamper_sign = client.post(
+            f"/api/qa/{ship_id}/sign-off",
+            json={
+                "qaOfficerName": "Dr. K. Verma (QP)",
+                "disposition": "APPROVE_LSFO",
+                "justification": "Should be rejected due to broken ALCOA+ hash chain",
+            },
+        )
+        assert tamper_sign.status_code == 409
+
+        # Multi-batch WS broadcasts emit per distinct updated batch
+        published: list[dict] = []
+
+        async def _fake_pub(msg: dict) -> None:
+            published.append(msg)
+
+        monkeypatch.setattr("main._publish_ws", _fake_pub)
+        b_res = client.post(
+            "/telemetry/batch",
+            json=[
+                {
+                    "batch_id": "MB-WS-01",
+                    "timestamp": "2026-05-14T08:00:00Z",
+                    "air_temp": 5.0,
+                    "core_temp": 4.5,
+                    "fan_amps": 1.15,
+                    "door_open": 0,
+                    "light_exposed": 0,
+                    "lat": 20.4625,
+                    "lon": 85.8830,
+                },
+                {
+                    "batch_id": "MB-WS-02",
+                    "timestamp": "2026-05-14T08:01:00Z",
+                    "air_temp": 5.1,
+                    "core_temp": 4.6,
+                    "fan_amps": 1.15,
+                    "door_open": 0,
+                    "light_exposed": 0,
+                    "lat": 20.4625,
+                    "lon": 85.8830,
+                },
+            ],
+        )
+        assert b_res.status_code == 200
+        emitted_ids = {m["batch_status"]["batch_id"] for m in published if "batch_status" in m}
+        assert {"MB-WS-01", "MB-WS-02"}.issubset(emitted_ids)
+
+
+def test_task037_predispatch_coords_tiers_weather_ist_and_validators(isolated_db: str) -> None:
+    from main import app
+    import weather_service
+
+    # 1. Raw hourly index preservation when earlier index is None + invalid async payload records CB failure
+    payload_with_none = {
+        "hourly": {
+            "temperature_2m": [None, 29.0, 31.0, 44.5],
+            "shortwave_radiation": [None, 100.0, 250.0, 880.0],
+        }
+    }
+    t_hr3, s_hr3 = weather_service.extract_current_conditions(payload_with_none, hour_of_day=3.0)
+    assert t_hr3 == 44.5 and s_hr3 == 880.0
+
+    with TestClient(app) as client:
+        # 2. Malformed timestamp rejected with HTTP 422 instead of 500
+        bad_ts = client.post(
+            "/telemetry",
+            json={
+                "batch_id": "BAD-TS-01",
+                "timestamp": "not-an-iso-timestamp",
+                "air_temp": 5.0,
+                "core_temp": 4.5,
+                "fan_amps": 1.15,
+                "door_open": 0,
+                "light_exposed": 0,
+                "lat": 20.4625,
+                "lon": 85.8830,
+            },
+        )
+        assert bad_ts.status_code == 422
+
+        # 3. Exact 5-tier packaging persistence round-trip (pu_pcm_5c & eps_unconditioned_ice)
+        created = client.post(
+            "/api/shipments",
+            json={
+                "biologicId": "adalimumab",
+                "corridorId": "NH-12-27",
+                "packagingTier": "pu_pcm_5c",
+                "departureWindow": "daytime",
+                "nablValid": True,
+            },
+        )
+        assert created.status_code == 200
+        assert created.json()["summary"]["packagingTier"] == "pu_pcm_5c"
+
+        # 4. Repeated RTC reset (1970-01-01 without explicit idempotency_key) not dropped as duplicate
+        r1 = client.post(
+            "/telemetry",
+            json={
+                "batch_id": "RTC-REBOOT-01",
+                "timestamp": "1970-01-01T00:00:05Z",
+                "air_temp": 5.0,
+                "core_temp": 4.5,
+                "fan_amps": 1.15,
+                "door_open": 0,
+                "light_exposed": 0,
+                "lat": 20.4625,
+                "lon": 85.8830,
+            },
+        )
+        r2 = client.post(
+            "/telemetry",
+            json={
+                "batch_id": "RTC-REBOOT-01",
+                "timestamp": "1970-01-01T00:00:05Z",
+                "air_temp": 5.1,
+                "core_temp": 4.6,
+                "fan_amps": 1.15,
+                "door_open": 0,
+                "light_exposed": 0,
+                "lat": 20.4625,
+                "lon": 85.8830,
+            },
+        )
+        assert r1.status_code == 200 and r2.status_code == 200
+        assert r2.json()["duplicate_ignored"] is False
+
+
+def test_task038_physics_aci_mkt_pdf_heatmap_and_cleanup(isolated_db: str) -> None:
+    from aci_margin import MondrianACI
+    from main import app
+    from pdf_generator import generate_alcoa_pdf
+    from physics_rta import haversine_km
+
+    # 1. Antipodal haversine never fails math.sqrt domain error
+    d_anti = haversine_km(-10.0, 20.0, 10.0, -160.0)
+    assert d_anti > 19000.0
+
+    # 2. -127C broken probe classified as SENSOR_FAULT rather than PROBE_GAMING
+    assert classify_regime(5.0, -127.0, 1.15, 0, 0, "ACTIVE_REEFER", True) == "SENSOR_FAULT"
+
+    # 3. Near absolute zero MKT underflow never crashes math.log(0)
+    assert compute_usp_mkt([-270.0]) <= -200.0
+
+    # 4. Empty deque / lock safety on MondrianACI
+    aci = MondrianACI()
+    aci.errors_by_mode["ACTIVE_REEFER"].clear()
+    res_aci = aci.update_and_bound("ACTIVE_REEFER", 12.0, 0.5, 42.0)
+    assert res_aci.rta_hours_low <= 12.0
+
+    # 5. ReportLab PDF handles XML chars without crashing
+    pdf_bytes, sha = generate_alcoa_pdf(
+        {
+            "shipmentId": "PDF-ESC-01",
+            "lotId": "LOT-ESC & <Test>",
+            "biologicName": "Adalimumab & <mAb>",
+            "corridorId": "NH-16",
+            "lane": "MANDATORY_QUARANTINE_HOLD",
+            "freezeLocked": False,
+            "chainIntegrityVerified": True,
+            "signedBy": "Dr. O'Connor <QP>",
+            "disposition": "APPROVE_LSFO",
+            "justification": "Verified <2-8C> & MKT nominal across 20h",
+            "hashChain": [{"prevHash": "0" * 64, "sha256Hash": "a" * 64}],
+        },
+        [{"timestamp": "2026-05-14T10:00:00Z", "core_temp": 4.5, "air_temp": 5.0, "regime_class": "NOMINAL"}],
+        {"max_gap_minutes": 0.0},
+    )
+    assert pdf_bytes.startswith(b"%PDF-") and len(sha) == 64
+
+    with TestClient(app) as client:
+        # 6. Heatwave stress-test on Batch A does NOT contaminate Batch B
+        a = client.post(
+            "/api/shipments",
+            json={
+                "biologicId": "adalimumab",
+                "corridorId": "NH-12-27",
+                "packagingTier": "vip_pcm_5c",
+                "departureWindow": "overnight",
+                "nablValid": True,
+            },
+        ).json()["summary"]["id"]
+        b = client.post(
+            "/api/shipments",
+            json={
+                "biologicId": "adalimumab",
+                "corridorId": "NH-12-27",
+                "packagingTier": "vip_pcm_5c",
+                "departureWindow": "overnight",
+                "nablValid": True,
+            },
+        ).json()["summary"]["id"]
+
+        det_a = client.post(f"/api/shipments/{a}/stress-test", json={"scenario": "heatwave_shift"}).json()
+        det_b = client.get(f"/api/shipments/{b}").json()
+        assert det_a["activeScenario"] == "heatwave_shift"
+        assert det_a["aci"]["heatwaveActive"] is True
+        assert det_b["activeScenario"] == "reset"
+        assert det_b["telemetrySeries"][-1]["roofSolAirC"] < det_a["telemetrySeries"][-1]["roofSolAirC"]
+
+        # 7. Freeze lockout preserves uspMktPass=True when MKT stays 2-8C ("Why MKT Lies")
+        from datetime import datetime, timedelta, timezone
+        base_t = datetime.now(timezone.utc) - timedelta(minutes=25)
+        for i in range(6):
+            client.post(
+                "/telemetry",
+                json={
+                    "batch_id": b,
+                    "timestamp": (base_t + timedelta(minutes=i * 3)).isoformat(),
+                    "air_temp": 5.2,
+                    "core_temp": 4.8,
+                    "fan_amps": 1.15,
+                    "door_open": 0,
+                    "light_exposed": 0,
+                    "lat": 25.01,
+                    "lon": 88.14,
+                },
+            )
+        frz = client.post(f"/api/shipments/{b}/stress-test", json={"scenario": "ice_pack_freeze"}).json()
+        assert frz["hardFreezeLockout"] is True
+        assert 2.0 <= frz["uspMktC"] <= 8.0
+        assert frz["uspMktPass"] is True

@@ -86,7 +86,7 @@ class RedisStore:
                     if mode in aci.alpha_by_mode:
                         aci.alpha_by_mode[mode] = float(alpha)
                 for mode, errs in data.get("errors_by_mode", {}).items():
-                    if mode in aci.errors_by_mode:
+                    if mode in aci.errors_by_mode and errs:
                         aci.errors_by_mode[mode] = deque(
                             [float(e) for e in errs],
                             maxlen=aci.window_size,

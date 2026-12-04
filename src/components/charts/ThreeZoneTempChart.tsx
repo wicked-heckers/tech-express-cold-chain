@@ -42,6 +42,10 @@ interface CustomTooltipProps {
  * Custom high-contrast tooltip displaying exact tabular °C readings for every
  * active van thermal zone at the hovered timestamp.
  */
+function finiteOr(value: number | null | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
 export function ThreeZoneTempTooltip({
   active,
   payload,
@@ -57,8 +61,14 @@ export function ThreeZoneTempTooltip({
     return null;
   }
 
+  const glycolCoreC = finiteOr(point.glycolCoreC, 0);
+  const evapAirC = finiteOr(point.evapAirC, glycolCoreC);
+  const rearDoorZoneC = finiteOr(point.rearDoorZoneC, evapAirC);
+  const roofSolAirC = finiteOr(point.roofSolAirC, evapAirC);
+  const hourOffset = finiteOr(point.hourOffset, 0);
+
   const coreColorClass =
-    hardFreezeLockout || point.glycolCoreC < 0
+    hardFreezeLockout || glycolCoreC < 0
       ? 'text-[#DC2626]'
       : 'text-slate-900';
 
@@ -66,10 +76,10 @@ export function ThreeZoneTempTooltip({
     <div className="rounded-lg border border-slate-300 bg-white/95 px-3.5 py-2.5 text-xs shadow-lg backdrop-blur-xs">
       <div className="mb-1.5 flex items-center justify-between gap-4 border-b border-slate-100 pb-1.5">
         <span className="tabular-telemetry font-bold text-slate-900">
-          {point.timeLabel}
+          {point.timeLabel ?? '--:--'}
         </span>
         <span className="tabular-telemetry text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-          T+{point.hourOffset}h
+          T+{hourOffset}h
         </span>
       </div>
 
@@ -85,7 +95,7 @@ export function ThreeZoneTempTooltip({
             Mid-Pallet Glycol Core
           </dt>
           <dd className={cn('tabular-telemetry font-bold', coreColorClass)}>
-            {point.glycolCoreC.toFixed(2)}°C
+            {glycolCoreC.toFixed(2)}°C
           </dd>
         </div>
 
@@ -95,7 +105,7 @@ export function ThreeZoneTempTooltip({
             Evaporator Air
           </dt>
           <dd className="tabular-telemetry font-semibold text-[#D97706]">
-            {point.evapAirC.toFixed(2)}°C
+            {evapAirC.toFixed(2)}°C
           </dd>
         </div>
 
@@ -105,7 +115,7 @@ export function ThreeZoneTempTooltip({
             Rear Door Zone
           </dt>
           <dd className="tabular-telemetry font-semibold text-[#2563eb]">
-            {point.rearDoorZoneC.toFixed(2)}°C
+            {rearDoorZoneC.toFixed(2)}°C
           </dd>
         </div>
 
@@ -116,7 +126,7 @@ export function ThreeZoneTempTooltip({
               Roof Sol-Air
             </dt>
             <dd className="tabular-telemetry font-bold text-[#9333ea]">
-              {point.roofSolAirC.toFixed(2)}°C
+              {roofSolAirC.toFixed(2)}°C
             </dd>
           </div>
         )}
@@ -135,14 +145,20 @@ function computeYAxisScale(
   showRoofSolAir: boolean,
 ): { domain: [number, number]; ticks: number[] } {
   const minZone = series.reduce(
-    (min, pt) => Math.min(min, pt.evapAirC, pt.glycolCoreC, pt.rearDoorZoneC),
+    (min, pt) =>
+      Math.min(
+        min,
+        finiteOr(pt.evapAirC, 0),
+        finiteOr(pt.glycolCoreC, 0),
+        finiteOr(pt.rearDoorZoneC, finiteOr(pt.evapAirC, 0)),
+      ),
     0,
   );
   const yMin = Math.min(-6, Math.floor(minZone - 1));
 
   if (showRoofSolAir) {
     const maxRoof = series.reduce(
-      (max, pt) => Math.max(max, pt.roofSolAirC),
+      (max, pt) => Math.max(max, finiteOr(pt.roofSolAirC, 66.4)),
       66.4,
     );
     const yMax = Math.max(70, Math.ceil(maxRoof + 3));
@@ -153,7 +169,13 @@ function computeYAxisScale(
   }
 
   const maxCoreZone = series.reduce(
-    (max, pt) => Math.max(max, pt.evapAirC, pt.glycolCoreC, pt.rearDoorZoneC),
+    (max, pt) =>
+      Math.max(
+        max,
+        finiteOr(pt.evapAirC, 8),
+        finiteOr(pt.glycolCoreC, 8),
+        finiteOr(pt.rearDoorZoneC, finiteOr(pt.evapAirC, 8)),
+      ),
     8,
   );
   const yMax = Math.max(24, Math.ceil((maxCoreZone + 2) / 4) * 4);

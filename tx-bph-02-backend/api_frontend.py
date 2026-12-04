@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
@@ -12,6 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from database import (
+    acquire_batch_lock,
     alerts_log,
     batch_status,
     cold_rooms_directory,
@@ -56,6 +58,7 @@ _CORRIDORS: dict[str, dict[str, Any]] = {
         "imd": "IMD Red Heat Alert: Jharsuguda-Bolangir & NH-16 Coastal",
         "origin_coords": [88.3639, 22.5726],
         "coords": [86.9336, 21.4942],
+        "dest_coords": [84.7941, 19.3150],
         "dest": "Berhampur Pharma CFA",
     },
     "NH-19": {
@@ -67,6 +70,7 @@ _CORRIDORS: dict[str, dict[str, Any]] = {
         "imd": "IMD Orange Heat Advisory: Dhanbad-Gaya Chota Nagpur",
         "origin_coords": [88.3639, 22.5726],
         "coords": [86.4304, 23.7957],
+        "dest_coords": [85.1376, 25.5941],
         "dest": "Patna Pharma CFA",
     },
     "NH-12-27": {
@@ -78,6 +82,7 @@ _CORRIDORS: dict[str, dict[str, Any]] = {
         "imd": None,
         "origin_coords": [88.3639, 22.5726],
         "coords": [88.1411, 25.0108],
+        "dest_coords": [91.7362, 26.1445],
         "dest": "Guwahati Pharma CFA",
     },
 }
@@ -203,37 +208,6 @@ def _ist_str(iso_ts: str | None = None) -> str:
     return ist.strftime("%Y-%m-%d %H:%M IST")
 
 
-def _build_pdf_bytes(lines: list[str]) -> bytes:
-    """Build a minimal valid single-page PDF-1.4 document with ALCOA+ audit lines."""
-    escaped = [ln.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") for ln in lines[:35]]
-    stream_cmds = ["BT", "/F1 10 Tf", "48 760 Td", "14 TL"]
-    for idx, ln in enumerate(escaped):
-        stream_cmds.append(f"({ln}) Tj" if idx == 0 else f"T* ({ln}) Tj")
-    stream_cmds.append("ET")
-    stream_data = "\n".join(stream_cmds).encode("latin-1", errors="replace")
-
-    objs = [
-        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
-        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
-        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
-        f"4 0 obj\n<< /Length {len(stream_data)} >>\nstream\n".encode("ascii") + stream_data + b"\nendstream\nendobj\n",
-        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
-    ]
-    buf = bytearray(b"%PDF-1.4\n")
-    offsets = [0]
-    for obj in objs:
-        offsets.append(len(buf))
-        buf.extend(obj)
-    xref_pos = len(buf)
-    buf.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode("ascii"))
-    for off in offsets[1:]:
-        buf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
-    buf.extend(
-        f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii")
-    )
-    return bytes(buf)
-
-
 def _resolve_corridor_id(manifest: dict[str, Any] | None, batch_id: str) -> str:
     if manifest and manifest.get("corridor_id") in _CORRIDORS:
         return str(manifest["corridor_id"])
@@ -257,11 +231,27 @@ def _resolve_sensor_meta(session: Any, manifest: dict[str, Any] | None) -> dict[
     }
 
 
+def _is_freeze_locked_batch(
+    session: Any,
+    bs: dict[str, Any],
+    last_row: dict[str, Any] | None = None,
+    alerts: list[dict[str, Any]] | None = None,
+) -> bool:
+    if bs.get("release_lane") != "QUARANTINE_LOCKOUT":
+        return False
+    profile = get_molecule_profile(bs["drug_name"])
+    if last_row and float(last_row["core_temp"]) < profile.freeze_limit_c:
+        return True
+    batch_alerts = alerts if alerts is not None else get_active_alerts(session, bs["batch_id"])
+    return any(a.get("alert_type") == "HARD_FREEZE_LOCKOUT" for a in batch_alerts)
+
+
 def _format_summary(
     bs: dict[str, Any],
     manifest: dict[str, Any] | None,
     last_row: dict[str, Any] | None,
     sensor_meta: dict[str, Any] | None = None,
+    freeze_locked: bool | None = None,
 ) -> dict[str, Any]:
     profile = get_molecule_profile(bs["drug_name"])
     tor_pct = round(max(0.0, min(100.0, (float(bs["tor_remaining_min"]) / profile.tor_budget_min) * 100.0)), 1)
@@ -271,6 +261,11 @@ def _format_summary(
     lon = float(last_row["lon"]) if last_row else 86.9336
     corridor_id = _resolve_corridor_id(manifest, bs["batch_id"])
     status_map = {"SAFE": "SAFE", "WARNING": "WARNING", "QUARANTINED": "LOCKED"}
+    is_frozen = (
+        freeze_locked
+        if freeze_locked is not None
+        else (bs["release_lane"] == "QUARANTINE_LOCKOUT" and core < profile.freeze_limit_c)
+    )
     return {
         "id": bs["batch_id"],
         "lotId": f"LOT-{bs['batch_id']}",
@@ -280,7 +275,11 @@ def _format_summary(
         "corridorLabel": _CORRIDORS[corridor_id]["label"],
         "origin": manifest["origin"] if manifest else "Kolkata Central Pharma CFA",
         "destination": manifest["destination"] if manifest else _CORRIDORS[corridor_id]["dest"],
-        "packagingTier": _BACKEND_TO_TIER.get(bs["packaging_tier"], "vip_pcm_5c"),
+        "packagingTier": (
+            manifest["frontend_tier"]
+            if manifest and manifest.get("frontend_tier") in _TIER_TO_BACKEND
+            else _BACKEND_TO_TIER.get(bs["packaging_tier"], "vip_pcm_5c")
+        ),
         "status": status_map.get(bs["status"], "WARNING"),
         "rtaHours": float(bs["rta_hours_mean"]),
         "rttHours": _CORRIDORS[corridor_id]["baseline_h"],
@@ -289,7 +288,7 @@ def _format_summary(
         "coreTempC": core,
         "airTempC": air,
         "torRemainingPct": tor_pct,
-        "freezeLocked": bs["release_lane"] == "QUARANTINE_LOCKOUT" and core < 0.0,
+        "freezeLocked": is_frozen,
         "tamperAlert": last_row is not None and last_row["regime_class"] != "NOMINAL",
         "coordinates": [lon, lat],
         "etaLabel": f"ETA {_CORRIDORS[corridor_id]['baseline_h']:.1f}h (Live)",
@@ -306,9 +305,10 @@ def _build_detail(session: Any, batch_id: str) -> dict[str, Any]:
     manifest = get_batch_manifest(session, batch_id)
     rows = get_batch_telemetry_rows(session, batch_id)
     last_row = rows[-1] if rows else None
-    sensor_meta = _resolve_sensor_meta(session, manifest)
-    summary = _format_summary(bs, manifest, last_row, sensor_meta)
     alerts = get_active_alerts(session, batch_id)
+    freeze_lock = _is_freeze_locked_batch(session, bs, last_row=last_row, alerts=alerts)
+    sensor_meta = _resolve_sensor_meta(session, manifest)
+    summary = _format_summary(bs, manifest, last_row, sensor_meta, freeze_locked=freeze_lock)
     hub = nearest_gdp_hub(summary["coordinates"][1], summary["coordinates"][0])
 
     from main import _parse_iso_ts, aci_engine, demo_ambient_override_c, get_replay_mode, redis_store
@@ -321,8 +321,11 @@ def _build_detail(session: Any, batch_id: str) -> dict[str, Any]:
     active_scenario = str(bs.get("active_scenario") or "reset")
     shared_override = redis_store.get_demo_ambient_override()
     effective_override = shared_override if shared_override is not None else demo_ambient_override_c
-    if active_scenario == "heatwave_shift" or (effective_override is not None and effective_override >= 38.0):
-        live_amb = max(live_amb, float(effective_override or 46.0))
+    if active_scenario == "heatwave_shift":
+        live_amb = max(live_amb, 48.0)
+        live_solar = max(live_solar, 940.0)
+    elif effective_override is not None and effective_override >= 38.0:
+        live_amb = max(live_amb, float(effective_override))
         live_solar = max(live_solar, 910.0)
     sol_air_c = round(compute_sol_air_temp(live_amb, live_solar), 1)
 
@@ -347,11 +350,12 @@ def _build_detail(session: Any, batch_id: str) -> dict[str, Any]:
 
     aci_mode = "ACTIVE_REEFER" if bs["packaging_tier"] == "ACTIVE_REEFER" else "PASSIVE_SHIPPER"
     redis_store.load_aci_state(aci_engine)
-    live_alpha = float(aci_engine.alpha_by_mode.get(aci_mode, aci_engine.alpha_target))
+    with aci_engine._lock:
+        live_alpha = float(aci_engine.alpha_by_mode.get(aci_mode, aci_engine.alpha_target))
+        raw_errs = list(aci_engine.errors_by_mode.get(aci_mode, []))[-6:] or [1.0] * 6
     live_cov_pct = round((1.0 - live_alpha) * 100.0, 1)
     heatwave_active = live_amb >= 38.0 or active_scenario == "heatwave_shift"
     static_cov_pct = 54.0 if heatwave_active else 72.0
-    raw_errs = list(aci_engine.errors_by_mode.get(aci_mode, []))[-6:] or [1.0] * 6
     median_err = sorted(raw_errs)[len(raw_errs) // 2]
     aci_series = []
     for idx, err in enumerate(raw_errs):
@@ -360,33 +364,48 @@ def _build_detail(session: Any, batch_id: str) -> dict[str, Any]:
         aci_step = round(max(78.0, min(97.0, live_cov_pct + (median_err - err) * 1.5)), 1)
         aci_series.append({"step": f"T-{step_num}", "staticPct": static_step, "aciPct": aci_step})
 
-    series = [
-        {
-            "tLabel": _ist_str(r["timestamp"]).split(" ")[1],
-            "evapAirC": float(r["air_temp"]),
-            "glycolCoreC": float(r["core_temp"]),
-            "ambientC": round(live_amb, 1),
-            "solAirC": sol_air_c,
-        }
-        for r in rows[-40:]
-    ]
-    core = summary["coreTempC"]
-    freeze_lock = summary["freezeLocked"] or bs["release_lane"] == "QUARANTINE_LOCKOUT"
-    banner = (
-        {"severity": "crimson", "title": "HARD FREEZE LOCKOUT — IMMEDIATE QUARANTINE", "detail": f"Core {core:.2f}°C triggered permanent quarantine."}
-        if freeze_lock
-        else (
-            {"severity": "amber", "title": alerts[0]["alert_type"], "detail": alerts[0]["message_en"]}
-            if alerts
-            else {"severity": "emerald", "title": "NOMINAL THERMAL ENVELOPE — ACTIVE TRANSIT", "detail": f"Cleared {summary['rtaLowHours']:.1f}h RTA vs. {summary['rttHighHours']:.1f}h transit."}
+    recent_rows = rows[-40:]
+    first_row_ts = _parse_iso_ts(str(recent_rows[0]["timestamp"])) if recent_rows else datetime.now(timezone.utc)
+    series = []
+    for r in recent_rows:
+        cur_row_ts = _parse_iso_ts(str(r["timestamp"]))
+        hour_offset = round(max(0.0, (cur_row_ts - first_row_ts).total_seconds() / 3600.0), 2)
+        evap_air = round(float(r["air_temp"]), 2)
+        rear_val = float(r["rear_temp"]) if r.get("rear_temp") is not None else evap_air
+        series.append(
+            {
+                "timeLabel": _ist_str(r["timestamp"]).split(" ")[1],
+                "hourOffset": hour_offset,
+                "evapAirC": evap_air,
+                "glycolCoreC": round(float(r["core_temp"]), 2),
+                "rearDoorZoneC": round(rear_val, 2),
+                "roofSolAirC": sol_air_c,
+            }
         )
-    )
+    core = summary["coreTempC"]
+    if freeze_lock:
+        banner = {
+            "severity": "crimson",
+            "title": "HARD FREEZE LOCKOUT — IMMEDIATE QUARANTINE",
+            "detail": f"Core {core:.2f}°C triggered permanent quarantine.",
+        }
+    elif bs["release_lane"] == "QUARANTINE_LOCKOUT" and alerts:
+        banner = {"severity": "crimson", "title": alerts[0]["alert_type"], "detail": alerts[0]["message_en"]}
+    elif alerts:
+        banner = {"severity": "amber", "title": alerts[0]["alert_type"], "detail": alerts[0]["message_en"]}
+    else:
+        banner = {
+            "severity": "emerald",
+            "title": "NOMINAL THERMAL ENVELOPE — ACTIVE TRANSIT",
+            "detail": f"Cleared {summary['rtaLowHours']:.1f}h RTA vs. {summary['rttHighHours']:.1f}h transit.",
+        }
+
     return {
         "summary": summary,
         "activeScenario": active_scenario,
         "opsBanner": banner,
         "uspMktC": float(bs["rolling_mkt_c"]),
-        "uspMktPass": 2.0 <= float(bs["rolling_mkt_c"]) <= 8.0 and not freeze_lock,
+        "uspMktPass": 2.0 <= float(bs["rolling_mkt_c"]) <= 8.0,
         "hardFreezeLockout": freeze_lock,
         "telemetrySeries": series,
         "antiTamper": {
@@ -441,14 +460,20 @@ def _build_qa_dossier(session: Any, bs: dict[str, Any]) -> dict[str, Any]:
         }
         for idx, r in enumerate(rows[-15:])
     ]
-    freeze_locked = bs["release_lane"] == "QUARANTINE_LOCKOUT"
+    last_pt = rows[-1] if rows else None
+    freeze_locked = _is_freeze_locked_batch(session, bs, last_row=last_pt)
     manifest = get_batch_manifest(session, batch_id)
     sensor_meta = _resolve_sensor_meta(session, manifest)
     corridor_id = _resolve_corridor_id(manifest, batch_id)
+    default_lon, default_lat = _CORRIDORS[corridor_id]["coords"]
+    lat_val = float(last_pt["lat"]) if last_pt else float(default_lat)
+    lon_val = float(last_pt["lon"]) if last_pt else float(default_lon)
     lsfo_info = compute_dynamic_lsfo(
         freeze_locked=freeze_locked,
         tor_consumed_min=max(0.0, profile.tor_budget_min - float(bs["tor_remaining_min"])),
         tor_budget_min=profile.tor_budget_min,
+        lat=lat_val,
+        lon=lon_val,
     )
     dossier: dict[str, Any] = {
         "shipmentId": batch_id,
@@ -475,11 +500,29 @@ def _build_qa_dossier(session: Any, bs: dict[str, Any]) -> dict[str, Any]:
         "hashChain": hash_entries,
     }
     if signoff:
+        prev_h = hash_entries[-1]["sha256Hash"] if hash_entries else "0" * 64
+        sig_ts = _ist_str(signoff["signed_at"])
+        disp = "APPROVE_LSFO" if signoff["decision"] == "RELEASED" else "REJECT_DESTROY"
+        sig_summary = f"QA e-signature ({disp}) by {signoff['qp_name']}: {signoff['notes']}"
+        sig_idx = len(hash_entries)
+        sig_hash = hashlib.sha256(
+            f"{sig_idx}|{sig_ts}|QA_ESIGNATURE|{sig_summary}|{prev_h}".encode("utf-8")
+        ).hexdigest()
+        hash_entries.append(
+            {
+                "index": sig_idx,
+                "timestampIst": sig_ts,
+                "eventType": "QA_ESIGNATURE",
+                "summary": sig_summary,
+                "prevHash": prev_h,
+                "sha256Hash": sig_hash,
+            }
+        )
         dossier["signedBy"] = signoff["qp_name"]
         dossier["qpLicenseId"] = signoff.get("qp_license_id") or "CDSCO-QP-LIVE"
-        dossier["disposition"] = "APPROVE_LSFO" if signoff["decision"] == "RELEASED" else "REJECT_DESTROY"
+        dossier["disposition"] = disp
         dossier["justification"] = signoff["notes"]
-        dossier["signedAtIst"] = _ist_str(signoff["signed_at"])
+        dossier["signedAtIst"] = sig_ts
     return dossier
 
 
@@ -574,9 +617,10 @@ def list_shipments() -> dict[str, Any]:
         for bs in rows:
             bs_d = dict(bs)
             manifest = get_batch_manifest(session, bs_d["batch_id"])
-            tel = get_batch_telemetry_rows(session, bs_d["batch_id"])
+            last_pt = get_last_telemetry_point(session, bs_d["batch_id"])
+            freeze_locked = _is_freeze_locked_batch(session, bs_d, last_row=last_pt)
             sensor_meta = _resolve_sensor_meta(session, manifest)
-            summaries.append(_format_summary(bs_d, manifest, tel[-1] if tel else None, sensor_meta))
+            summaries.append(_format_summary(bs_d, manifest, last_pt, sensor_meta, freeze_locked=freeze_locked))
         fleet_econ = _compute_live_fleet_economics(session, summaries)
     at_risk = fleet_econ["warningShipments"]
     freeze_tamper = sum(1 for s in summaries if s["freezeLocked"] or s["tamperAlert"] or s["status"] == "LOCKED")
@@ -605,9 +649,10 @@ def get_unit_economics_api() -> dict[str, Any]:
         for bs in rows:
             bs_d = dict(bs)
             manifest = get_batch_manifest(session, bs_d["batch_id"])
-            tel = get_batch_telemetry_rows(session, bs_d["batch_id"])
+            last_pt = get_last_telemetry_point(session, bs_d["batch_id"])
+            freeze_locked = _is_freeze_locked_batch(session, bs_d, last_row=last_pt)
             sensor_meta = _resolve_sensor_meta(session, manifest)
-            summaries.append(_format_summary(bs_d, manifest, tel[-1] if tel else None, sensor_meta))
+            summaries.append(_format_summary(bs_d, manifest, last_pt, sensor_meta, freeze_locked=freeze_locked))
         fleet = _compute_live_fleet_economics(session, summaries)
 
     live_alerts_per_month = max(1, fleet["totalAlerts"] or 14)
@@ -699,7 +744,7 @@ async def evaluate_pre_dispatch_api(req: PreDispatchEvalIn) -> dict[str, Any]:
     pkg_backend = _TIER_TO_BACKEND[req.packagingTier]
 
     orig_lon, orig_lat = corridor["origin_coords"]
-    dest_lon, dest_lat = corridor["coords"]
+    dest_lon, dest_lat = corridor["dest_coords"]
     (weather_data, weather_source), (base_transit_h, _dist_km, routing_source) = await asyncio.gather(
         _fetch_nh16_weather(dest_lat, dest_lon),
         _fetch_route_eta(orig_lat, orig_lon, dest_lat, dest_lon),
@@ -837,6 +882,7 @@ def create_shipment_api(req: CreateShipmentIn) -> dict[str, Any]:
             destination=req.destination or corridor["dest"],
             corridor_id=req.corridorId,
             sensor_id=req.sensorIds[0] if req.sensorIds else "SENS-CORE-01",
+            frontend_tier=req.packagingTier,
         )
     pkt = TelemetryPacket(
         batch_id=batch_id,
@@ -888,8 +934,7 @@ def get_shipment_rescue_nodes_api(
 
 @router.post("/shipments/{shipment_id}/stress-test")
 def run_stress_test_api(shipment_id: str, req: StressTestIn) -> dict[str, Any]:
-    import main
-    from main import TelemetryPacket, _process_packet_sync
+    from main import TelemetryPacket, _process_packet_sync, publish_ws_sync
 
     with get_session() as session:
         bs = get_batch_status(session, shipment_id)
@@ -910,21 +955,13 @@ def run_stress_test_api(shipment_id: str, req: StressTestIn) -> dict[str, Any]:
     }
     canonical = alias_map.get(req.scenario, req.scenario)
     scenario_map = {
-        "reset": (5.0, 4.4, 1.15, 0, 0, 38.0),
-        "door_open": (16.4, 5.1, 1.1, 1, 1, 42.0),
-        "compressor_kill": (10.8, 6.2, 0.0, 0, 0, 40.0),
-        "ice_pack_freeze": (-3.1, -2.5, 1.25, 0, 0, 38.0),
-        "heatwave_shift": (7.4, 6.6, 1.18, 0, 0, 48.0),
+        "reset": (5.0, 4.4, 1.15, 0, 0, 38.0, 750.0),
+        "door_open": (16.4, 5.1, 1.1, 1, 1, 42.0, 820.0),
+        "compressor_kill": (10.8, 6.2, 0.0, 0, 0, 40.0, 800.0),
+        "ice_pack_freeze": (-3.1, -2.5, 1.25, 0, 0, 38.0, 750.0),
+        "heatwave_shift": (7.4, 6.6, 1.18, 0, 0, 48.0, 940.0),
     }
-    air, core, fan, door, light, amb = scenario_map[canonical]
-
-    # Align demo heatwave ambient override with the triggered scenario
-    if canonical == "heatwave_shift":
-        main.demo_ambient_override_c = 48.0
-        main.redis_store.set_demo_ambient_override(48.0)
-    else:
-        main.demo_ambient_override_c = None
-        main.redis_store.set_demo_ambient_override(None)
+    air, core, fan, door, light, amb, sol = scenario_map[canonical]
 
     pkt = TelemetryPacket(
         batch_id=shipment_id,
@@ -939,14 +976,14 @@ def run_stress_test_api(shipment_id: str, req: StressTestIn) -> dict[str, Any]:
         drug_name=drug_name,
         packaging_tier=pkg,
         ambient_temp_c=amb,
+        solar_w_m2=sol,
     )
     _process_packet_sync(pkt, dt_min=0.05)
-    from main import publish_ws_sync
-
-    publish_ws_sync({"type": "fleet_update", "batch_id": shipment_id, "event": f"stress_test:{canonical}"})
     with get_session() as session:
         set_batch_scenario(session, shipment_id, canonical)
-        return _build_detail(session, shipment_id)
+        detail = _build_detail(session, shipment_id)
+    publish_ws_sync({"type": "fleet_update", "batch_id": shipment_id, "event": f"stress_test:{canonical}"})
+    return detail
 
 
 @router.post("/shipments/{shipment_id}/escalate")
@@ -1157,14 +1194,23 @@ def download_qa_pdf_api(shipment_id: str) -> Response:
 
 @router.post("/qa/{shipment_id}/sign-off")
 def submit_qa_signoff_api(shipment_id: str, req: QaSignOffIn) -> dict[str, Any]:
+    from main import _build_audit_dossier, _compute_dossier_payload_hash, publish_ws_sync
+
     with get_session() as session:
+        acquire_batch_lock(session, shipment_id)
         bs = get_batch_status(session, shipment_id)
         if not bs:
             raise HTTPException(status_code=404, detail=f"Batch '{shipment_id}' not found.")
         decision = "RELEASED" if req.disposition == "APPROVE_LSFO" else "DESTROY"
         if decision == "RELEASED" and bs["release_lane"] == "QUARANTINE_LOCKOUT":
             raise HTTPException(status_code=409, detail="Cannot approve LSFO on QUARANTINE_LOCKOUT batch.")
-        chain = verify_hash_chain(session, shipment_id)
+        full_dossier = _build_audit_dossier(shipment_id, session=session)
+        if decision == "RELEASED" and not full_dossier["alcoa_hash_chain"]["valid"]:
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot approve LSFO when ALCOA+ SHA-256 chain integrity is broken.",
+            )
+        dossier_sha = _compute_dossier_payload_hash(full_dossier)
         record_qp_signoff(
             session=session,
             batch_id=shipment_id,
@@ -1172,18 +1218,10 @@ def submit_qa_signoff_api(shipment_id: str, req: QaSignOffIn) -> dict[str, Any]:
             qp_license_id=(req.qpLicenseId or "CDSCO-QP-LIVE").strip() or "CDSCO-QP-LIVE",
             decision=decision,
             notes=req.justification,
-            dossier_sha256=str(chain.get("head_hash") or "0" * 64),
+            dossier_sha256=dossier_sha,
         )
         dossier = _build_qa_dossier(session, bs)
-    from main import publish_ws_sync
 
     publish_ws_sync({"type": "fleet_update", "batch_id": shipment_id, "event": f"signed_off:{req.disposition}"})
-    signed_entry = {
-        "index": len(dossier["hashChain"]),
-        "timestampIst": _ist_str(),
-        "eventType": "QA_ESIGNATURE",
-        "summary": f"QA e-signature ({req.disposition}) by {req.qaOfficerName}: {req.justification}",
-        "prevHash": dossier["hashChain"][-1]["sha256Hash"] if dossier["hashChain"] else "0" * 64,
-        "sha256Hash": dossier["hashChain"][-1]["sha256Hash"] if dossier["hashChain"] else "0" * 64,
-    }
+    signed_entry = dossier["hashChain"][-1]
     return {"dossier": dossier, "signedEntry": signed_entry}

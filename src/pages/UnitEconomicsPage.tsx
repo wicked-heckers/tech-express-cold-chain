@@ -29,7 +29,7 @@ const GLOBAL_TRACKER_BENCHMARK_ROI = '-0.6x to -0.8x';
 const PORTFOLIO_ROI_RANGE = '11.5x–221.9x';
 
 interface AlertFatigueChartRow {
-  id: 'bare-air' | 'hybrid-physics';
+  id: 'bare-air' | 'black-box' | 'hybrid-physics';
   displayName: string;
   snapshotMethod: string;
   alertsPerMonth: number;
@@ -166,17 +166,69 @@ export function UnitEconomicsPage() {
     unitEconomics.tiers[0];
 
   const alertChartData = useMemo<AlertFatigueChartRow[]>(() => {
-    const bare = unitEconomics.alertFatigue[0] ?? {
+    const entries = unitEconomics.alertFatigue;
+    const bare = entries[0] ?? {
       method: 'Naive Air Thresholding (2–8°C)',
       alertsPerMonth: 386,
       falseRateOrPrecision: '85.2% false alarm rate',
     };
-    const hybrid = unitEconomics.alertFatigue[1] ?? {
-      method: 'TX-BPH-02 Physics Core + ACI',
-      alertsPerMonth: 83,
-      falseRateOrPrecision: '66.2% precision',
-      reductionNote: '78.5% alert fatigue reduction',
-    };
+    const hybrid =
+      entries.length >= 3
+        ? entries[entries.length - 1]
+        : (entries[1] ?? {
+            method: 'TX-BPH-02 Physics Core + ACI',
+            alertsPerMonth: 83,
+            falseRateOrPrecision: '66.2% precision',
+            reductionNote: '78.5% alert fatigue reduction',
+          });
+
+    const computedReductionPct =
+      bare.alertsPerMonth > 0
+        ? Math.max(
+            0,
+            ((bare.alertsPerMonth - hybrid.alertsPerMonth) /
+              bare.alertsPerMonth) *
+              100,
+          ).toFixed(1)
+        : '0.0';
+
+    if (entries.length >= 3) {
+      const middle = entries[1];
+      return [
+        {
+          id: 'bare-air',
+          displayName: 'Bare Air-Probe Alerting',
+          snapshotMethod: bare.method,
+          alertsPerMonth: bare.alertsPerMonth,
+          alertsLabel: `${bare.alertsPerMonth} alerts/mo`,
+          qualityBadge: bare.falseRateOrPrecision || '85.2% false',
+          color: '#DC2626',
+        },
+        {
+          id: 'black-box',
+          displayName: middle.method || 'Black-Box Empirical Baseline',
+          snapshotMethod: middle.method,
+          alertsPerMonth: middle.alertsPerMonth,
+          alertsLabel: `${middle.alertsPerMonth} alerts/mo`,
+          qualityBadge: middle.falseRateOrPrecision,
+          color: '#D97706',
+        },
+        {
+          id: 'hybrid-physics',
+          displayName: 'Hybrid Physics + Conformal Triage',
+          snapshotMethod: hybrid.method,
+          alertsPerMonth: hybrid.alertsPerMonth,
+          alertsLabel: `${hybrid.alertsPerMonth} alerts/mo`,
+          qualityBadge: hybrid.falseRateOrPrecision || '66.2% precision',
+          reductionBadge:
+            hybrid.reductionNote ?? `${computedReductionPct}% reduction`,
+          color: '#059669',
+        },
+      ];
+    }
+
+    const isDefaultReplayPair =
+      bare.alertsPerMonth === 386 && hybrid.alertsPerMonth === 83;
 
     return [
       {
@@ -185,7 +237,9 @@ export function UnitEconomicsPage() {
         snapshotMethod: bare.method,
         alertsPerMonth: bare.alertsPerMonth,
         alertsLabel: `${bare.alertsPerMonth} alerts/mo`,
-        qualityBadge: '85.2% false',
+        qualityBadge: isDefaultReplayPair
+          ? '85.2% false'
+          : bare.falseRateOrPrecision || '85.2% false',
         color: '#DC2626',
       },
       {
@@ -194,12 +248,37 @@ export function UnitEconomicsPage() {
         snapshotMethod: hybrid.method,
         alertsPerMonth: hybrid.alertsPerMonth,
         alertsLabel: `${hybrid.alertsPerMonth} alerts/mo`,
-        qualityBadge: '66.2% precision',
-        reductionBadge: '78.5% reduction',
+        qualityBadge: isDefaultReplayPair
+          ? '66.2% precision'
+          : hybrid.falseRateOrPrecision || '66.2% precision',
+        reductionBadge: isDefaultReplayPair
+          ? '78.5% reduction'
+          : `${computedReductionPct}% reduction`,
         color: '#059669',
       },
     ];
   }, [unitEconomics.alertFatigue]);
+
+  const headerReductionPct = useMemo(() => {
+    const bare = alertChartData[0]?.alertsPerMonth ?? 386;
+    const hybrid =
+      alertChartData[alertChartData.length - 1]?.alertsPerMonth ?? 83;
+    if (bare <= 0) {
+      return '0.0';
+    }
+    return Math.max(0, ((bare - hybrid) / bare) * 100).toFixed(1);
+  }, [alertChartData]);
+
+  const calloutQualityComparison = useMemo(() => {
+    if (unitEconomics.alertFatigue.length >= 3) {
+      const bareBadge = alertChartData[0]?.qualityBadge ?? '85.2% false';
+      const hybridBadge =
+        alertChartData[alertChartData.length - 1]?.qualityBadge ??
+        '66.2% precision';
+      return `${bareBadge} → ${hybridBadge}`;
+    }
+    return '85.2% false → 66.2% precision';
+  }, [alertChartData, unitEconomics.alertFatigue.length]);
 
   const preventedLakhs = parseLakhsValue(
     selectedTier?.monthlyLossPreventedLabel ?? '0',
@@ -208,9 +287,13 @@ export function UnitEconomicsPage() {
   const blackBoxLakhs = parseLakhsValue(selectedTier?.blackBoxLossLabel ?? '0');
   const maxLossLakhs = Math.max(preventedLakhs, residualLakhs, blackBoxLakhs, 1);
 
-  const costRatioVsGlobal = selectedTier
-    ? (6000 / selectedTier.perTripCostInr).toFixed(1)
-    : '0.0';
+  const costRatioVsGlobal =
+    selectedTier && selectedTier.perTripCostInr > 0
+      ? (
+          (selectedTier.globalTrackerCostInr || 6000) /
+          selectedTier.perTripCostInr
+        ).toFixed(1)
+      : '0.0';
 
   return (
     <div className="space-y-5">
@@ -240,7 +323,7 @@ export function UnitEconomicsPage() {
               className="h-3.5 w-3.5 shrink-0 text-emerald-400"
               aria-hidden="true"
             />
-            <span className="tabular-telemetry">78.5% Alert Reduction</span>
+            <span className="tabular-telemetry">{headerReductionPct}% Alert Reduction</span>
           </div>
         </div>
       </header>
@@ -602,11 +685,11 @@ export function UnitEconomicsPage() {
           >
             <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-[#059669]">
               <ArrowDownRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>78.5% alert fatigue reduction</span>
+              <span>{headerReductionPct}% alert fatigue reduction</span>
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-900 tabular-telemetry">
               <Activity className="h-3.5 w-3.5 shrink-0 text-[#059669]" aria-hidden="true" />
-              <span>85.2% false → 66.2% precision</span>
+              <span>{calloutQualityComparison}</span>
             </span>
           </div>
         </div>
@@ -636,7 +719,7 @@ export function UnitEconomicsPage() {
                   axisLine={{ stroke: '#cbd5e1' }}
                 />
                 <YAxis
-                  domain={[0, 420]}
+                  domain={[0, (dataMax: number) => Math.max(420, Math.ceil(dataMax * 1.15))]}
                   tick={{
                     fill: '#334155',
                     fontSize: 11,
@@ -692,6 +775,7 @@ export function UnitEconomicsPage() {
           <div className="lg:col-span-5 space-y-3">
             {alertChartData.map((row) => {
               const isHybrid = row.id === 'hybrid-physics';
+              const isBlackBox = row.id === 'black-box';
               return (
                 <article
                   key={row.id}
@@ -699,7 +783,9 @@ export function UnitEconomicsPage() {
                     'rounded-xl border p-4 shadow-2xs',
                     isHybrid
                       ? 'border-emerald-200 bg-emerald-50/40'
-                      : 'border-red-200 bg-red-50/40',
+                      : isBlackBox
+                        ? 'border-amber-200 bg-amber-50/40'
+                        : 'border-red-200 bg-red-50/40',
                   )}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -712,7 +798,10 @@ export function UnitEconomicsPage() {
                           />
                         ) : (
                           <AlertTriangle
-                            className="h-4 w-4 text-[#DC2626] shrink-0"
+                            className={cn(
+                              'h-4 w-4 shrink-0',
+                              isBlackBox ? 'text-[#D97706]' : 'text-[#DC2626]',
+                            )}
                             aria-hidden="true"
                           />
                         )}
@@ -730,7 +819,9 @@ export function UnitEconomicsPage() {
                         'rounded-full border px-2 py-0.5 text-[11px] font-mono font-bold tabular-telemetry shrink-0',
                         isHybrid
                           ? 'border-emerald-200 bg-white text-[#059669]'
-                          : 'border-red-200 bg-white text-[#DC2626]',
+                          : isBlackBox
+                            ? 'border-amber-200 bg-white text-[#D97706]'
+                            : 'border-red-200 bg-white text-[#DC2626]',
                       )}
                     >
                       {row.alertsLabel}
@@ -743,7 +834,9 @@ export function UnitEconomicsPage() {
                         'inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold tabular-telemetry',
                         isHybrid
                           ? 'bg-emerald-100 text-emerald-900'
-                          : 'bg-red-100 text-red-900',
+                          : isBlackBox
+                            ? 'bg-amber-100 text-amber-900'
+                            : 'bg-red-100 text-red-900',
                       )}
                     >
                       {row.qualityBadge}

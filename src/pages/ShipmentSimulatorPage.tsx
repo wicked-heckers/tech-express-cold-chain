@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -26,7 +26,7 @@ import type {
 import { AciCoverageChart } from '../components/charts/AciCoverageChart';
 import { ThreeZoneTempChart } from '../components/charts/ThreeZoneTempChart';
 import { useAppState } from '../context/AppStateContext';
-import { getBiologicProfile } from '../data/biologics';
+import { resolveBiologicProfileSafe } from '../data/biologics';
 import { cn } from '../lib/cn';
 
 type DriverLanguageKey = keyof DriverDiversionAlert['messages'];
@@ -188,6 +188,7 @@ export function ShipmentSimulatorPage() {
     loadShipmentDetail,
     triggerStressTest,
     escalateToQa,
+    showToast,
     shipmentDetailsById,
   } = useAppState();
 
@@ -197,24 +198,59 @@ export function ShipmentSimulatorPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isStressRunning, setIsStressRunning] = useState<boolean>(false);
   const [selectedLang, setSelectedLang] = useState<DriverLanguageKey>('odia');
+  const langTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [rescueNodes, setRescueNodes] =
     useState<ShipmentRescueNodesResponse | null>(null);
 
+  const handleLangTabKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) => {
+    const count = DRIVER_LANGUAGES.length;
+    if (count === 0) {
+      return;
+    }
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight') {
+      nextIndex = (index + 1) % count;
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (index - 1 + count) % count;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = count - 1;
+    }
+    if (nextIndex === null) {
+      return;
+    }
+    event.preventDefault();
+    const nextLang = DRIVER_LANGUAGES[nextIndex];
+    if (nextLang) {
+      setSelectedLang(nextLang.key);
+      langTabRefs.current[nextIndex]?.focus();
+    }
+  };
+
   useEffect(() => {
     let cancelled = false;
-    setActiveShipmentId(shipmentId);
     setLoadError(null);
 
-    void loadShipmentDetail(shipmentId).catch((err: unknown) => {
-      if (cancelled) {
-        return;
-      }
-      setLoadError(
-        err instanceof Error
-          ? err.message
-          : `Unable to load telemetry for ${shipmentId}`,
-      );
-    });
+    void loadShipmentDetail(shipmentId)
+      .then(() => {
+        if (!cancelled) {
+          setActiveShipmentId(shipmentId);
+        }
+      })
+      .catch((err: unknown) => {
+        if (cancelled) {
+          return;
+        }
+        setLoadError(
+          err instanceof Error
+            ? err.message
+            : `Unable to load telemetry for ${shipmentId}`,
+        );
+      });
 
     return () => {
       cancelled = true;
@@ -251,6 +287,13 @@ export function ShipmentSimulatorPage() {
     setIsStressRunning(true);
     try {
       await triggerStressTest(shipmentId, scenario);
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : `Failed to trigger scenario '${scenario}'`,
+        'crimson',
+      );
     } finally {
       setIsStressRunning(false);
     }
@@ -302,14 +345,18 @@ export function ShipmentSimulatorPage() {
     );
   }
 
-  const biologicProfile = getBiologicProfile(detail.summary.biologicId);
+  const biologicProfile = resolveBiologicProfileSafe(detail.summary.biologicId);
   const opsBannerStyle = detail.opsBanner
     ? getOpsBannerStyles(detail.opsBanner.severity)
     : null;
   const OpsIcon = opsBannerStyle?.icon ?? AlertTriangle;
   const residualFormatted = `${detail.antiTamper.physicsResidualCPerHr >= 0 ? '+' : ''}${detail.antiTamper.physicsResidualCPerHr.toFixed(1)}°C/hr`;
-  const isSabotageCurrent = detail.antiTamper.compressorCurrentA === 0;
-  const isFoulingCurrent = detail.antiTamper.compressorCurrentA > 18;
+  const isActiveReefer =
+    detail.summary.packagingTier === 'active_reefer_14ft';
+  const isSabotageCurrent =
+    isActiveReefer && detail.antiTamper.compressorCurrentA === 0;
+  const isFoulingCurrent =
+    isActiveReefer && detail.antiTamper.compressorCurrentA > 18;
   const isDoorOpen = detail.antiTamper.doorLightState === 'OPEN / LIGHT';
   const isResidualElevated = detail.antiTamper.physicsResidualCPerHr >= 5;
   const isRescueUrgent =
@@ -595,11 +642,13 @@ export function ShipmentSimulatorPage() {
             {detail.antiTamper.compressorCurrentA.toFixed(1)} A
           </div>
           <p className="mt-1 text-[11px] font-medium text-slate-600 line-clamp-1">
-            {isSabotageCurrent
-              ? 'Cooling unit off while moving'
-              : isFoulingCurrent
-                ? 'High draw — check condenser'
-                : 'Cooling unit running normally'}
+            {!isActiveReefer
+              ? 'Passive Thermal Shipper (No Compressor)'
+              : isSabotageCurrent
+                ? 'Cooling unit off while moving'
+                : isFoulingCurrent
+                  ? 'High draw — check condenser'
+                  : 'Cooling unit running normally'}
           </p>
         </article>
 
@@ -804,16 +853,21 @@ export function ShipmentSimulatorPage() {
               aria-label="Driver alert language"
               className="mt-3 flex items-center gap-1.5 border-b border-slate-100 pb-2"
             >
-              {DRIVER_LANGUAGES.map((lang) => {
+              {DRIVER_LANGUAGES.map((lang, index) => {
                 const selected = selectedLang === lang.key;
                 return (
                   <button
                     key={lang.key}
+                    ref={(el) => {
+                      langTabRefs.current[index] = el;
+                    }}
                     type="button"
                     role="tab"
                     id={`driver-tab-${lang.key}`}
                     aria-selected={selected}
                     aria-controls={`driver-panel-${lang.key}`}
+                    tabIndex={selected ? 0 : -1}
+                    onKeyDown={(event) => handleLangTabKeyDown(event, index)}
                     onClick={() => setSelectedLang(lang.key)}
                     className={cn(
                       'rounded-lg px-3 py-1 text-xs font-semibold transition-all',

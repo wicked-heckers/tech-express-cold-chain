@@ -196,10 +196,24 @@ function getPolygonCentroid(ring: number[][]): [number, number] {
   }
   const first = ring[0];
   const last = ring[ring.length - 1];
-  const points =
-    ring.length > 1 && first[0] === last[0] && first[1] === last[1]
+  const rawPoints =
+    ring.length > 1 &&
+    first !== undefined &&
+    last !== undefined &&
+    first[0] === last[0] &&
+    first[1] === last[1]
       ? ring.slice(0, -1)
       : ring;
+
+  const points = rawPoints.filter(
+    (pt) =>
+      Array.isArray(pt) &&
+      Number.isFinite(pt[0]) &&
+      Number.isFinite(pt[1]),
+  );
+  if (points.length === 0) {
+    return [EASTERN_INDIA_VIEWPORT.longitude, EASTERN_INDIA_VIEWPORT.latitude];
+  }
 
   let sumLng = 0;
   let sumLat = 0;
@@ -400,6 +414,11 @@ export function CorridorMap({
   const resolvedToken =
     mapboxToken !== undefined ? mapboxToken : import.meta.env.VITE_MAPBOX_TOKEN;
   const tokenValid = isValidMapboxToken(resolvedToken);
+
+  useEffect(() => {
+    setMapErrored(false);
+  }, [mode, resolvedToken]);
+
   const useOfflineStyle = mode === 'REPLAY' || !tokenValid || mapErrored;
 
   const interactiveLayerIds = useMemo(() => {
@@ -433,6 +452,7 @@ export function CorridorMap({
   const handleMapClick = useCallback((event: MapMouseEvent) => {
     const feature = event.features?.[0];
     if (!feature) {
+      setActivePopup(null);
       return;
     }
 
@@ -723,7 +743,9 @@ export function CorridorMap({
                     <span>
                       {props.hazardType === 'heatwave'
                         ? `${heatTempMatch ?? '46.2°C'} Heat`
-                        : 'Cyclone Arnab'}
+                        : props.name.includes('Cyclone Arnab')
+                          ? 'Cyclone Arnab'
+                          : props.name || 'IMD Weather Alert'}
                     </span>
                   </button>
                 </Marker>
@@ -755,6 +777,9 @@ export function CorridorMap({
             </Source>
             {mapLayers.gdpColdRooms.features.map((feature) => {
               const [lng, lat] = feature.geometry.coordinates;
+              if (!Number.isFinite(lng) || !Number.isFinite(lat)) {
+                return null;
+              }
               const props = feature.properties;
               return (
                 <Marker
@@ -775,9 +800,11 @@ export function CorridorMap({
                         properties: props,
                       });
                     }}
-                    className="flex h-6 w-6 items-center justify-center rounded-full border border-emerald-200 bg-emerald-600 text-white shadow-sm transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                    className="flex h-11 w-11 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                   >
-                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full border border-emerald-200 bg-emerald-600 text-white shadow-sm transition-transform hover:scale-110">
+                      <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    </span>
                   </button>
                 </Marker>
               );
@@ -808,6 +835,9 @@ export function CorridorMap({
             </Source>
             {mapLayers.blacklistedPotatoStores.features.map((feature) => {
               const [lng, lat] = feature.geometry.coordinates;
+              if (!Number.isFinite(lng) || !Number.isFinite(lat)) {
+                return null;
+              }
               const props = feature.properties;
               return (
                 <Marker
@@ -828,9 +858,11 @@ export function CorridorMap({
                         properties: props,
                       });
                     }}
-                    className="flex h-5 w-5 items-center justify-center rounded-full border border-slate-300 bg-slate-600 text-white shadow-sm transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500"
+                    className="flex h-11 w-11 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500"
                   >
-                    <X className="h-3 w-3 stroke-[2.5]" aria-hidden="true" />
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full border border-slate-300 bg-slate-600 text-white shadow-sm transition-transform hover:scale-110">
+                      <X className="h-3 w-3 stroke-[2.5]" aria-hidden="true" />
+                    </span>
                   </button>
                 </Marker>
               );
@@ -841,6 +873,9 @@ export function CorridorMap({
         {/* Clickable status-coded shipment truck markers */}
         {shipments.map((shipment) => {
           const [lng, lat] = shipment.coordinates;
+          if (!Number.isFinite(lng) || !Number.isFinite(lat)) {
+            return null;
+          }
           const style = SHIPMENT_STATUS_STYLES[shipment.status];
           const isLocked = shipment.status === 'LOCKED';
           const isSelected = selectedShipmentId === shipment.id;
@@ -957,13 +992,17 @@ export function CorridorMap({
           <div className="space-y-1.5">
             {LAYER_TOGGLE_CONFIGS.map((item) => {
               const enabled = layers[item.key];
+              const switchId = `corridor-layer-switch-${item.key}`;
               return (
                 <div
                   key={item.key}
                   title={item.subtitle}
-                  className="flex items-center justify-between gap-2 rounded-lg px-1.5 py-1 transition-colors hover:bg-slate-100/70"
+                  className="flex min-h-11 items-center justify-between gap-2 rounded-lg px-1.5 py-1 transition-colors hover:bg-slate-100/70"
                 >
-                  <div className="flex items-center gap-2 min-w-0">
+                  <label
+                    htmlFor={switchId}
+                    className="flex flex-1 cursor-pointer items-center gap-2 min-w-0 py-1"
+                  >
                     <span
                       aria-hidden="true"
                       className={cn(
@@ -974,27 +1013,32 @@ export function CorridorMap({
                     <span className="text-[11.5px] font-semibold text-slate-800 leading-tight truncate">
                       {item.label}
                     </span>
-                  </div>
+                  </label>
 
                   <button
+                    id={switchId}
                     type="button"
                     role="switch"
                     aria-checked={enabled}
                     aria-label={item.label}
                     onClick={() => toggleLayer(item.key)}
-                    className={cn(
-                      'relative inline-flex h-4.5 w-8 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 focus-visible:ring-offset-1',
-                      enabled
-                        ? 'border-emerald-600 bg-emerald-600'
-                        : 'border-slate-300 bg-slate-200',
-                    )}
+                    className="group relative inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-end focus-visible:outline-none"
                   >
                     <span
                       className={cn(
-                        'inline-block h-3 w-3 transform rounded-full bg-white shadow-xs transition-transform',
-                        enabled ? 'translate-x-4' : 'translate-x-0.5',
+                        'relative inline-flex h-4.5 w-8 items-center rounded-full border transition-colors group-focus-visible:ring-2 group-focus-visible:ring-orange-400 group-focus-visible:ring-offset-1',
+                        enabled
+                          ? 'border-emerald-600 bg-emerald-600'
+                          : 'border-slate-300 bg-slate-200',
                       )}
-                    />
+                    >
+                      <span
+                        className={cn(
+                          'inline-block h-3 w-3 transform rounded-full bg-white shadow-xs transition-transform',
+                          enabled ? 'translate-x-4' : 'translate-x-0.5',
+                        )}
+                      />
+                    </span>
                   </button>
                 </div>
               );

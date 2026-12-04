@@ -69,7 +69,7 @@ class MondrianACI:
             alpha_t = self.alpha_by_mode[mode]
 
             q_level = max(0.0, min(1.0, 1.0 - alpha_t))
-            q_hat = float(np.quantile(np.array(errors, dtype=float), q_level))
+            q_hat = float(np.quantile(np.array(errors, dtype=float), q_level)) if errors else 1.5
 
             if observed_error_hours is not None:
                 e_t = max(0.0, observed_error_hours)

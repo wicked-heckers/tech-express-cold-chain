@@ -7,6 +7,7 @@ import hashlib
 import json
 import secrets
 import time
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -32,6 +33,7 @@ from database import (
     get_batch_telemetry_rows,
     get_last_telemetry_point,
     get_latest_qp_signoff,
+    get_predecessor_telemetry_point,
     get_session,
     get_telemetry_by_idempotency_key,
     init_db,
@@ -115,6 +117,8 @@ ws_manager = ConnectionManager()
 async def _redis_ws_listener() -> None:
     """Background task forwarding Redis Pub/Sub events to local WebSocket clients with auto-reconnect."""
     while True:
+        pubsub = None
+        client = None
         try:
             client = await redis_store.get_async_client()
             if not client:
@@ -131,6 +135,12 @@ async def _redis_ws_listener() -> None:
         except Exception:
             redis_store._async_client = None
             await asyncio.sleep(2.0)
+        finally:
+            if pubsub is not None:
+                try:
+                    await pubsub.close()
+                except Exception:
+                    pass
 
 
 _main_loop: asyncio.AbstractEventLoop | None = None
@@ -163,6 +173,8 @@ def validate_production_config(cfg: Any) -> None:
     origins = [o.strip() for o in cfg.cors_allow_origins.split(",") if o.strip()]
     if not origins or "*" in origins:
         raise RuntimeError("Unsafe CORS_ALLOW_ORIGINS='*' in ENV=production; specify explicit origins.")
+    if cfg.allow_demo_endpoints:
+        raise RuntimeError("ALLOW_DEMO_ENDPOINTS=true is forbidden in ENV=production; set ALLOW_DEMO_ENDPOINTS=false.")
 
 
 def _build_cors_options(raw_origins: str) -> dict[str, Any]:
@@ -273,6 +285,12 @@ class TelemetryPacket(BaseModel):
     def _validate_drug_name(cls, v: str) -> str:
         return get_molecule_profile(v).name
 
+    @field_validator("timestamp")
+    @classmethod
+    def _validate_timestamp(cls, v: str) -> str:
+        _parse_iso_ts(v)
+        return v
+
 
 class QPSignoffRequest(BaseModel):
     """EU GMP Annex 16 Qualified Person electronic sign-off payload."""
@@ -318,26 +336,49 @@ def _recompute_chronological_state(
     """Recompute batch_status and active alerts in chronological timestamp order."""
     rows = get_batch_telemetry_rows(session, batch_id)
     ordered = sorted(rows, key=lambda r: (_parse_iso_ts(str(r["timestamp"])), int(r["id"])))
+    existing_bs = get_batch_status(session, batch_id) or {}
+    max_gap_seen = float(existing_bs.get("max_gap_minutes", 0.0) or 0.0)
+    existing_alerts = get_active_alerts(session, batch_id)
+    comm_loss_alert = next((a for a in existing_alerts if a["alert_type"] == "COMM_LOSS"), None)
 
     # Mark existing active alerts resolved before replaying the canonical timeline
-    for active in get_active_alerts(session, batch_id):
+    for active in existing_alerts:
         resolve_alert(session, batch_id, active["alert_type"])
 
-    cur_state: dict[str, Any] | None = None
+    cur_state: dict[str, Any] | None = (
+        {"max_gap_minutes": max_gap_seen, "release_lane": existing_bs.get("release_lane", "ZERO_TOUCH"), "status": "SAFE", "tor_remaining_min": get_molecule_profile(drug_name).tor_budget_min}
+        if existing_bs.get("release_lane") == "AUDIT_HOLD"
+        else None
+    )
     prev_row: dict[str, Any] | None = None
     prev_ts: datetime | None = None
+    door_open_since_ts: datetime | None = None
     rolling_readings: list[tuple[float, float]] = []
     created_alerts: list[dict[str, Any]] = []
 
     for row in ordered:
         row_ts = _parse_iso_ts(str(row["timestamp"]))
-        hour_of_day = float(row_ts.hour)
+        hour_of_day = float((row_ts + timedelta(hours=5, minutes=30)).hour)
         if prev_ts is not None:
             dt_hours = max(0.0, (row_ts - prev_ts).total_seconds() / 3600.0)
             step_dt_min = max(0.05, (row_ts - prev_ts).total_seconds() / 60.0)
+            if step_dt_min > 15.0:
+                max_gap_seen = max(max_gap_seen, round(step_dt_min, 2))
         else:
             dt_hours = 0.05 / 60.0
             step_dt_min = 0.05
+
+        if int(row["door_open"]) == 1:
+            if door_open_since_ts is None:
+                door_open_since_ts = row_ts
+            door_duration_min = max(0.0, (row_ts - door_open_since_ts).total_seconds() / 60.0)
+        else:
+            door_open_since_ts = None
+            door_duration_min = 0.0
+
+        non_thermal_excursion = (float(row.get("shock_g") or 0.0) > 3.5) or (
+            float(row.get("light_lux") or 0.0) > 500.0 and int(row["door_open"]) == 0
+        )
 
         vehicle_moving = estimate_vehicle_moving(
             prev_lat=float(prev_row["lat"]) if prev_row else None,
@@ -399,6 +440,9 @@ def _recompute_chronological_state(
             lat=float(row["lat"]),
             lon=float(row["lon"]),
             shap_reason=ml_res.shap_reason,
+            non_thermal_excursion=non_thermal_excursion,
+            door_duration_min=door_duration_min,
+            max_gap_minutes=max_gap_seen,
         )
         cur_state["latest_packet_timestamp"] = str(row["timestamp"])
 
@@ -423,6 +467,22 @@ def _recompute_chronological_state(
         prev_ts = row_ts
 
     assert cur_state is not None
+    if comm_loss_alert is not None:
+        if cur_state["status"] == "SAFE":
+            cur_state["status"] = "WARNING"
+        if cur_state["release_lane"] == "ZERO_TOUCH":
+            cur_state["release_lane"] = "HUMAN_QA_HOLD"
+        create_dedup_alert(
+            session=session,
+            batch_id=batch_id,
+            alert_type="COMM_LOSS",
+            message_en=comm_loss_alert["message_en"],
+            message_od=comm_loss_alert["message_od"],
+            message_hi=comm_loss_alert["message_hi"],
+            shap_reason=comm_loss_alert["shap_reason"],
+            created_at=comm_loss_alert.get("created_at"),
+            message_bn=comm_loss_alert.get("message_bn", ""),
+        )
     redis_store.save_aci_state(aci_engine)
     saved_status = upsert_batch_status(session, cur_state)
     return saved_status, created_alerts
@@ -459,9 +519,16 @@ def _process_packet_sync(
     )
     ts_dt = now_utc if clock_skew_flag else raw_ts_dt
     effective_ts_str = now_utc.isoformat() if clock_skew_flag else packet.timestamp
-    idem_key = packet.idempotency_key or f"{packet.batch_id}:{packet.device_id}:{packet.timestamp}"
+    idem_key = (
+        packet.idempotency_key
+        or (
+            f"{packet.batch_id}:{packet.device_id}:skew:{uuid.uuid4().hex[:8]}"
+            if clock_skew_flag
+            else f"{packet.batch_id}:{packet.device_id}:{packet.timestamp}"
+        )
+    )
 
-    hour_of_day = float(ts_dt.hour)
+    hour_of_day = float((ts_dt + timedelta(hours=5, minutes=30)).hour)
     shared_override = redis_store.get_demo_ambient_override()
     effective_override = shared_override if shared_override is not None else demo_ambient_override_c
     if packet.ambient_temp_c is not None and packet.solar_w_m2 is not None:
@@ -525,12 +592,22 @@ def _process_packet_sync(
 
         is_out_of_order = latest_dt is not None and ts_dt < latest_dt
 
-        prev_lat = float(last_pt["lat"]) if last_pt else None
-        prev_lon = float(last_pt["lon"]) if last_pt else None
+        ref_pt = (
+            get_predecessor_telemetry_point(session, packet.batch_id, effective_ts_str)
+            if is_out_of_order
+            else last_pt
+        )
+        prev_lat = float(ref_pt["lat"]) if ref_pt else None
+        prev_lon = float(ref_pt["lon"]) if ref_pt else None
         effective_dt_min = dt_min if dt_min is not None else 0.05
         dt_hours = effective_dt_min / 60.0
-        if not is_out_of_order and latest_dt is not None:
-            elapsed_min = max(0.05, (ts_dt - latest_dt).total_seconds() / 60.0)
+        elapsed_gap_min = 0.0
+        if is_out_of_order and ref_pt is not None:
+            ref_dt = _parse_iso_ts(str(ref_pt["timestamp"]))
+            dt_hours = max(0.0, (ts_dt - ref_dt).total_seconds() / 3600.0)
+        elif not is_out_of_order and latest_dt is not None:
+            elapsed_gap_min = max(0.0, (ts_dt - latest_dt).total_seconds() / 60.0)
+            elapsed_min = max(0.05, elapsed_gap_min)
             if dt_min is None:
                 effective_dt_min = elapsed_min
             dt_hours = max(0.0, (ts_dt - latest_dt).total_seconds() / 3600.0)
@@ -644,7 +721,7 @@ def _process_packet_sync(
             delta_k_asset=ml_res.delta_k_asset,
             vehicle_moving=vehicle_moving,
             rear_temp=packet.rear_temp,
-            prev_air_temp=float(last_pt["air_temp"]) if last_pt else None,
+            prev_air_temp=float(ref_pt["air_temp"]) if ref_pt else None,
             dt_hours=dt_hours,
         )
 
@@ -721,6 +798,7 @@ def _process_packet_sync(
                 shap_reason=ml_res.shap_reason,
                 non_thermal_excursion=non_thermal_excursion,
                 door_duration_min=door_duration_min,
+                max_gap_minutes=elapsed_gap_min if elapsed_gap_min > 15.0 else None,
             )
             new_status["latest_packet_timestamp"] = effective_ts_str
             saved_status = upsert_batch_status(session, new_status)
@@ -882,14 +960,19 @@ async def ingest_telemetry(
     return result
 
 
-def _process_batch_sync(sorted_packets: list[TelemetryPacket]) -> tuple[dict[str, Any], dict[str, Any]]:
+def _process_batch_sync(
+    sorted_packets: list[TelemetryPacket],
+) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     last_result: dict[str, Any] | None = None
     batch_statuses: dict[str, Any] = {}
+    updated_results: dict[str, dict[str, Any]] = {}
     for pkt in sorted_packets:
         last_result = _process_packet_sync(pkt, dt_min=None)
         batch_statuses[pkt.batch_id] = last_result["batch_status"]
+        if not last_result.get("duplicate_ignored"):
+            updated_results[pkt.batch_id] = last_result
     assert last_result is not None
-    return last_result, batch_statuses
+    return last_result, batch_statuses, list(updated_results.values())
 
 
 @app.post("/telemetry/batch", dependencies=[Depends(verify_device_key)])
@@ -901,16 +984,19 @@ async def ingest_telemetry_batch(packets: list[TelemetryPacket]) -> dict[str, An
         raise HTTPException(status_code=413, detail="Batch size exceeds maximum 1000 packets.")
 
     sorted_packets = sorted(packets, key=lambda p: _parse_iso_ts(p.timestamp))
-    last_result, batch_statuses = await asyncio.to_thread(_process_batch_sync, sorted_packets)
-    await _publish_ws(
-        {
-            "event": "offline_batch_replay",
-            "replayed_count": len(sorted_packets),
-            "batch_status": last_result["batch_status"],
-            "latest_telemetry": last_result["latest_telemetry"],
-            "active_alerts": last_result["active_alerts"],
-        }
+    last_result, batch_statuses, updated_events = await asyncio.to_thread(
+        _process_batch_sync, sorted_packets
     )
+    for ev in updated_events:
+        await _publish_ws(
+            {
+                "event": "offline_batch_replay",
+                "replayed_count": len(sorted_packets),
+                "batch_status": ev["batch_status"],
+                "latest_telemetry": ev["latest_telemetry"],
+                "active_alerts": ev["active_alerts"],
+            }
+        )
     return {
         "replayed_count": len(sorted_packets),
         "batch_status": last_result["batch_status"],
@@ -961,6 +1047,7 @@ async def _fetch_route_eta(
                     dur_h = round(float(routes[0]["duration"]) / 3600.0, 2)
                     dist_km = round(float(routes[0]["distance"]) / 1000.0, 1)
                     return dur_h, dist_km, "osrm_live"
+                weather_service.circuit_breaker.record_failure("osrm", redis_store=redis_store)
         except Exception:
             weather_service.circuit_breaker.record_failure("osrm", redis_store=redis_store)
 
@@ -983,7 +1070,9 @@ async def _fetch_route_eta(
         except Exception:
             pass
 
-    return 10.5, 440.0, "nh16_static_baseline"
+    road_km = round(haversine_km(origin_lat, origin_lon, dest_lat, dest_lon) * 1.28, 1)
+    speed = 28.0 if dest_lat >= 25.0 else 42.0
+    return round(max(1.5, road_km / speed), 2), road_km, "nh16_static_baseline"
 
 
 @app.get("/pre-dispatch", dependencies=[Depends(verify_qa_key)])
@@ -1108,7 +1197,8 @@ async def trigger_demo_scenario(
     """One-click software stress controls (disabled when ALLOW_DEMO_ENDPOINTS=false)."""
     global demo_ambient_override_c
 
-    if not get_settings().allow_demo_endpoints:
+    cfg = get_settings()
+    if not cfg.allow_demo_endpoints or cfg.env.lower() == "production":
         raise HTTPException(status_code=403, detail="Demo endpoints are disabled in production.")
 
     try:
@@ -1251,39 +1341,38 @@ def _compute_dossier_payload_hash(dossier_data: dict[str, Any]) -> str:
     ).hexdigest()
 
 
-def _build_audit_dossier(batch_id: str) -> dict[str, Any]:
-    """Build ALCOA+ dossier dict from PostgreSQL/SQLite."""
-    with get_session() as session:
-        batch = get_batch_status(session, batch_id)
-        if not batch:
-            raise HTTPException(status_code=404, detail=f"Batch '{batch_id}' not found.")
+def _build_audit_dossier_with_session(session: Session, batch_id: str) -> dict[str, Any]:
+    """Build ALCOA+ dossier dict within an active database session."""
+    batch = get_batch_status(session, batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail=f"Batch '{batch_id}' not found.")
 
-        chain_check = verify_hash_chain(session, batch_id)
-        rows = session.execute(
-            select(
-                telemetry_logs.c.core_temp,
-                telemetry_logs.c.air_temp,
-                telemetry_logs.c.regime_class,
-                telemetry_logs.c.is_offline_sync,
-                telemetry_logs.c.timestamp,
-            )
-            .where(telemetry_logs.c.batch_id == batch_id)
-            .order_by(telemetry_logs.c.id.asc())
-        ).mappings().all()
+    chain_check = verify_hash_chain(session, batch_id)
+    rows = session.execute(
+        select(
+            telemetry_logs.c.core_temp,
+            telemetry_logs.c.air_temp,
+            telemetry_logs.c.regime_class,
+            telemetry_logs.c.is_offline_sync,
+            telemetry_logs.c.timestamp,
+        )
+        .where(telemetry_logs.c.batch_id == batch_id)
+        .order_by(telemetry_logs.c.id.asc())
+    ).mappings().all()
 
-        alerts = session.execute(
-            select(
-                alerts_log.c.alert_type,
-                alerts_log.c.is_active,
-                alerts_log.c.message_en,
-                alerts_log.c.shap_reason,
-                alerts_log.c.created_at,
-            )
-            .where(alerts_log.c.batch_id == batch_id)
-            .order_by(alerts_log.c.id.desc())
-        ).mappings().all()
+    alerts = session.execute(
+        select(
+            alerts_log.c.alert_type,
+            alerts_log.c.is_active,
+            alerts_log.c.message_en,
+            alerts_log.c.shap_reason,
+            alerts_log.c.created_at,
+        )
+        .where(alerts_log.c.batch_id == batch_id)
+        .order_by(alerts_log.c.id.desc())
+    ).mappings().all()
 
-        latest_signoff = get_latest_qp_signoff(session, batch_id)
+    latest_signoff = get_latest_qp_signoff(session, batch_id)
 
     core_temps = [float(r["core_temp"]) for r in rows]
     min_core = min(core_temps) if core_temps else None
@@ -1356,6 +1445,14 @@ def _build_audit_dossier(batch_id: str) -> dict[str, Any]:
     }
 
 
+def _build_audit_dossier(batch_id: str, session: Session | None = None) -> dict[str, Any]:
+    """Build ALCOA+ dossier dict from PostgreSQL/SQLite."""
+    if session is not None:
+        return _build_audit_dossier_with_session(session, batch_id)
+    with get_session() as s:
+        return _build_audit_dossier_with_session(s, batch_id)
+
+
 @app.get("/audit-dossier/{batch_id}", dependencies=[Depends(verify_qa_key)])
 def export_audit_dossier(batch_id: str) -> dict[str, Any]:
     """Export ALCOA+-compliant QA release/quarantine dossier."""
@@ -1373,14 +1470,21 @@ def export_audit_dossier_pdf(batch_id: str) -> Any:
 @app.post("/audit-dossier/{batch_id}/sign", dependencies=[Depends(verify_qa_key)])
 def sign_audit_dossier(batch_id: str, req: QPSignoffRequest) -> dict[str, Any]:
     """Record an immutable EU GMP Annex 16 QP electronic signature."""
-    dossier = _build_audit_dossier(batch_id)
-    if req.decision == "RELEASED" and dossier["batch_summary"]["release_lane"] == "QUARANTINE_LOCKOUT":
-        raise HTTPException(
-            status_code=409,
-            detail="Cannot certify RELEASED on a batch locked on QUARANTINE_LOCKOUT.",
-        )
-    dossier_hash = _compute_dossier_payload_hash(dossier)
     with get_session() as session:
+        acquire_batch_lock(session, batch_id)
+        dossier = _build_audit_dossier(batch_id, session=session)
+        if req.decision == "RELEASED":
+            if dossier["batch_summary"]["release_lane"] == "QUARANTINE_LOCKOUT":
+                raise HTTPException(
+                    status_code=409,
+                    detail="Cannot certify RELEASED on a batch locked on QUARANTINE_LOCKOUT.",
+                )
+            if not dossier["alcoa_hash_chain"]["valid"]:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Cannot certify RELEASED when ALCOA+ SHA-256 chain integrity is broken.",
+                )
+        dossier_hash = _compute_dossier_payload_hash(dossier)
         signoff = record_qp_signoff(
             session=session,
             batch_id=batch_id,
@@ -1406,5 +1510,7 @@ async def websocket_live(websocket: WebSocket) -> None:
     try:
         while True:
             _ = await websocket.receive_text()
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, Exception):
+        pass
+    finally:
         ws_manager.disconnect(websocket)

@@ -2,8 +2,9 @@ import type { ReactNode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { verifyHashChainLinkage } from '../../lib/hashChain';
+import replaySnapshotsRaw from '../../data/replaySnapshots.json';
 import { AppStateProvider, useAppState } from '../AppStateContext';
-import type { AppMode } from '../../api/types';
+import type { AppMode, ReplaySnapshotsData } from '../../api/types';
 
 function createWrapper(initialMode?: AppMode) {
   return function Wrapper({ children }: { children: ReactNode }) {
@@ -307,5 +308,81 @@ describe('AppStateContext (src/context/AppStateContext.tsx)', () => {
       tone: 'amber',
     });
     expect(result.current.toast!.id).toBeGreaterThan(firstToastId);
+  });
+
+  it('clears stale cached shipmentDetailsById when switching from LIVE to REPLAY', async () => {
+    fetchMock.mockImplementation((input: string | URL) => {
+      const url = String(input);
+      if (url.includes('/api/mode')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ mode: 'LIVE' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      if (url.includes('/api/shipments/SHP-NH16-001')) {
+        const replayDetail = (
+          replaySnapshotsRaw as unknown as ReplaySnapshotsData
+        ).shipmentDetails['SHP-NH16-001'];
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              ...replayDetail,
+              summary: {
+                ...replayDetail.summary,
+                lotId: 'LOT-LIVE-999',
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      if (url.includes('/api/shipments')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ shipments: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      if (url.includes('/api/qa/queue')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ queue: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 200 }));
+    });
+
+    const { result } = renderHook(() => useAppState(), {
+      wrapper: createWrapper('LIVE'),
+    });
+
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false);
+    });
+
+    await act(async () => {
+      await result.current.loadShipmentDetail('SHP-NH16-001');
+    });
+    expect(
+      result.current.shipmentDetailsById['SHP-NH16-001']?.summary.lotId,
+    ).toBe('LOT-LIVE-999');
+
+    act(() => {
+      result.current.setMode('REPLAY');
+    });
+
+    await waitFor(() => {
+      expect(result.current.mode).toBe('REPLAY');
+      expect(result.current.isLoading).toBe(false);
+    });
+
+    expect(
+      result.current.shipmentDetailsById['SHP-NH16-001'],
+    ).toBeUndefined();
   });
 });

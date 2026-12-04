@@ -127,6 +127,7 @@ batches_manifest = Table(
     Column("origin", String(64), nullable=False, default="Kolkata"),
     Column("destination", String(64), nullable=False, default="Cuttack"),
     Column("sensor_id", String(64), nullable=False, default="SENS-CORE-01"),
+    Column("frontend_tier", String(48), nullable=True),
     Column("created_at", String(64), nullable=False),
 )
 
@@ -265,6 +266,8 @@ def _ensure_migrations(engine: Engine) -> None:
                 conn.execute(text("ALTER TABLE batches_manifest ADD COLUMN corridor_id VARCHAR(32) NOT NULL DEFAULT 'NH-16'"))
             if "sensor_id" not in m_cols:
                 conn.execute(text("ALTER TABLE batches_manifest ADD COLUMN sensor_id VARCHAR(64) NOT NULL DEFAULT 'SENS-CORE-01'"))
+            if "frontend_tier" not in m_cols:
+                conn.execute(text("ALTER TABLE batches_manifest ADD COLUMN frontend_tier VARCHAR(48)"))
 
     if inspector.has_table("alerts_log"):
         a_cols = {c["name"] for c in inspector.get_columns("alerts_log")}
@@ -602,6 +605,24 @@ def get_last_telemetry_point(session: Session, batch_id: str) -> dict[str, Any] 
     return dict(row) if row else None
 
 
+def get_predecessor_telemetry_point(
+    session: Session, batch_id: str, before_iso_ts: str
+) -> dict[str, Any] | None:
+    """Return latest chronological telemetry row at or before before_iso_ts."""
+    rows = get_batch_telemetry_rows(session, batch_id)
+    target_dt = datetime.fromisoformat(before_iso_ts.replace("Z", "+00:00"))
+    if target_dt.tzinfo is None:
+        target_dt = target_dt.replace(tzinfo=timezone.utc)
+    best: tuple[datetime, dict[str, Any]] | None = None
+    for r in rows:
+        rdt = datetime.fromisoformat(str(r["timestamp"]).replace("Z", "+00:00"))
+        if rdt.tzinfo is None:
+            rdt = rdt.replace(tzinfo=timezone.utc)
+        if rdt <= target_dt and (best is None or rdt > best[0]):
+            best = (rdt, r)
+    return best[1] if best else None
+
+
 def get_telemetry_by_idempotency_key(session: Session, idempotency_key: str) -> dict[str, Any] | None:
     """Lookup an already-ingested telemetry record by its deterministic idempotency key."""
     row = session.execute(
@@ -926,6 +947,7 @@ def register_batch_manifest(
     destination: str = "Cuttack",
     corridor_id: str = "NH-16",
     sensor_id: str = "SENS-CORE-01",
+    frontend_tier: str | None = None,
 ) -> dict[str, Any]:
     """Register or update a pre-dispatch batch manifest."""
     created_at = datetime.now(timezone.utc).isoformat()
@@ -937,6 +959,7 @@ def register_batch_manifest(
         "origin": origin,
         "destination": destination,
         "sensor_id": sensor_id,
+        "frontend_tier": frontend_tier,
         "created_at": created_at,
     }
     dialect = session.bind.dialect.name if session.bind else "sqlite"
@@ -951,6 +974,7 @@ def register_batch_manifest(
             "origin": stmt.excluded.origin,
             "destination": stmt.excluded.destination,
             "sensor_id": stmt.excluded.sensor_id,
+            "frontend_tier": stmt.excluded.frontend_tier,
         },
     )
     session.execute(stmt)

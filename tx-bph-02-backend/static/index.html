@@ -383,7 +383,10 @@
           data = { raw: text };
         }
         if (!res.ok) {
-          throw new Error(data.detail || `HTTP ${res.status} ${res.statusText}`);
+          const errDetail = Array.isArray(data.detail)
+            ? data.detail.map((e) => e.msg || JSON.stringify(e)).join("; ")
+            : (typeof data.detail === "string" ? data.detail : "");
+          throw new Error(errDetail || `HTTP ${res.status} ${res.statusText}`);
         }
         return data;
       } finally {
@@ -461,7 +464,7 @@
         reason.textContent = `(${String(a.shap_reason || "")})`;
         card.appendChild(reason);
 
-        for (const [lang, field] of [["EN", a.message_en], ["OD", a.message_od], ["HI", a.message_hi]]) {
+        for (const [lang, field] of [["EN", a.message_en], ["OD", a.message_od], ["BN", a.message_bn], ["HI", a.message_hi]]) {
           const line = document.createElement("div");
           const label = document.createElement("b");
           label.textContent = `${lang}: `;

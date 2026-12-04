@@ -341,4 +341,46 @@ describe('API Resilience Client (src/api/client.ts)', () => {
     expect(lastPoint?.glycolCoreC).toBe(created.summary.coreTempC);
     expect(lastPoint?.evapAirC).toBe(created.summary.airTempC);
   });
+
+  it('throws ApiHttpError on 4xx client/conflict responses without switching LIVE to REPLAY', async () => {
+    const onFallback = vi.fn();
+    configureApiClient({
+      getMode: () => 'LIVE',
+      onAutoFallbackToReplay: onFallback,
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ detail: 'Cannot approve LSFO on QUARANTINE_LOCKOUT batch.' }),
+        { status: 409, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await expect(
+      submitQaSignOff('SHP-NH16-004', {
+        qaOfficerName: 'Dr. A. Sen (QP)',
+        disposition: 'APPROVE_LSFO',
+        justification: 'Should reject 409 from backend without faking success',
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      detail: 'Cannot approve LSFO on QUARANTINE_LOCKOUT batch.',
+    });
+    expect(onFallback).not.toHaveBeenCalled();
+  });
+
+  it('persists replay stress-test updates on createdShipments so getShipments stays in sync', async () => {
+    const created = await createShipment({
+      biologicId: 'adalimumab',
+      corridorId: 'NH-19',
+      packagingTier: 'active_reefer_14ft',
+      departureWindow: 'overnight',
+      nablValid: true,
+    });
+    await runStressTest(created.summary.id, 'door_open');
+    const { shipments } = await getShipments();
+    const match = shipments.find((s) => s.id === created.summary.id);
+    expect(match?.status).toBe('WARNING');
+    expect(match?.tamperAlert).toBe(true);
+  });
 });

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 from typing import Any
+from xml.sax.saxutils import escape as xml_escape
 
 from reportlab.graphics.charts.lineplots import LinePlot
 from reportlab.graphics.shapes import Drawing, Line, String
@@ -98,12 +99,20 @@ def generate_alcoa_pdf(
     max_gap = f"{float(bs.get('max_gap_minutes', 0.0)):.1f} min" if bs else "0.0 min"
     tamper_cnt = sum(1 for r in rows if r.get("regime_class") not in (None, "NOMINAL"))
 
+    cell_style = ParagraphStyle(
+        "CellText",
+        parent=styles["Normal"],
+        fontSize=8,
+        leading=10,
+        textColor=colors.HexColor("#0f172a"),
+    )
+
     story: list[Any] = [
-        Paragraph(f"TX-BPH-02 ALCOA+ GxP Cold-Chain Audit Dossier — {lot_id}", title_style),
+        Paragraph(f"TX-BPH-02 ALCOA+ GxP Cold-Chain Audit Dossier — {xml_escape(lot_id)}", title_style),
         Paragraph(
-            f"<b>Shipment:</b> {shipment_id} | <b>Biologic:</b> {biologic} | <b>Corridor:</b> {corridor} | "
+            f"<b>Shipment:</b> {xml_escape(shipment_id)} | <b>Biologic:</b> {xml_escape(biologic)} | <b>Corridor:</b> {xml_escape(corridor)} | "
             f"<b>Governance:</b> Physics ODE v1.0 + Frozen LightGBM v1.0 (Static EU Annex 22) | "
-            f"<b>Final Lane:</b> {lane}",
+            f"<b>Final Lane:</b> {xml_escape(lane)}",
             sub_style,
         ),
         Paragraph("1. Compliance & Sensor Verification", section_style),
@@ -163,7 +172,8 @@ def generate_alcoa_pdf(
 
     story.append(Paragraph("4. Cryptographic SHA-256 Chain & QA/QP E-Signature", section_style))
     chain_entries = dossier.get("hashChain") or []
-    genesis = str(chain_entries[0]["prevHash"])[:20] + "..." if chain_entries else ("0" * 20 + "...")
+    genesis_raw = "0" * 64 if len(rows) > len(chain_entries) else (str(chain_entries[0]["prevHash"]) if chain_entries else "0" * 64)
+    genesis = genesis_raw[:20] + "..."
     head = str(chain_entries[-1]["sha256Hash"])[:20] + "..." if chain_entries else "N/A"
     signer = str(dossier.get("signedBy") or "PENDING HUMAN QA/QP REVIEW")
     disp = str(dossier.get("disposition") or dossier.get("status") or "PENDING_QA")
@@ -173,8 +183,18 @@ def generate_alcoa_pdf(
     custody_table = Table(
         [
             ["Genesis Prev Hash", genesis, "Terminal Head Hash", head],
-            ["Records Chained", str(len(rows)), "QA Officer / Disposition", f"{signer} ({disp})"],
-            ["Signed Timestamp (IST)", signed_at, "Justification", just[:90]],
+            [
+                "Records Chained",
+                str(len(rows)),
+                "QA Officer / Disposition",
+                Paragraph(f"{xml_escape(signer)} ({xml_escape(disp)})", cell_style),
+            ],
+            [
+                "Signed Timestamp (IST)",
+                xml_escape(signed_at),
+                "Justification",
+                Paragraph(xml_escape(just[:240]), cell_style),
+            ],
         ],
         colWidths=[95, 145, 105, 135],
     )

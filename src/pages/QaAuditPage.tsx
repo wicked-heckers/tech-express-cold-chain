@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -139,6 +139,16 @@ export function QaAuditPage() {
   const prevLane2HasActiveRef = useRef<boolean>(
     lane2Items.some((item) => item.shipmentId === activeShipmentId),
   );
+  const laneTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const copiedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const prevQueueLength = prevQueueLengthRef.current;
@@ -206,14 +216,17 @@ export function QaAuditPage() {
     setIsDownloadingPdf(true);
     try {
       const download = await downloadAuditPdf(selectedDossier.shipmentId);
-      const anchor = document.createElement('a');
-      anchor.href = download.url;
-      anchor.download = download.filename;
-      anchor.style.display = 'none';
-      document.body.appendChild(anchor);
-      anchor.click();
-      document.body.removeChild(anchor);
-      download.revoke();
+      try {
+        const anchor = document.createElement('a');
+        anchor.href = download.url;
+        anchor.download = download.filename;
+        anchor.style.display = 'none';
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+      } finally {
+        download.revoke();
+      }
       showToast(
         download.auditSha256
           ? `ALCOA+ Audit PDF downloaded for ${selectedDossier.shipmentId} • X-Audit-SHA256: ${download.auditSha256.slice(0, 16)}…`
@@ -249,7 +262,11 @@ export function QaAuditPage() {
     try {
       await navigator.clipboard.writeText(hash);
       setCopiedHashKey(key);
-      setTimeout(() => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = window.setTimeout(() => {
+        copiedTimerRef.current = null;
         setCopiedHashKey((prev) => (prev === key ? null : prev));
       }, 1500);
     } catch {
@@ -257,10 +274,41 @@ export function QaAuditPage() {
     }
   };
 
-  const isChainVerified = selectedDossier
-    ? verifyHashChainLinkage(selectedDossier.hashChain) &&
-      selectedDossier.chainIntegrityVerified
-    : false;
+  const handleLaneTabKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) => {
+    const count = LANE_TABS.length;
+    if (count === 0) {
+      return;
+    }
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight') {
+      nextIndex = (index + 1) % count;
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (index - 1 + count) % count;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = count - 1;
+    }
+    if (nextIndex === null) {
+      return;
+    }
+    event.preventDefault();
+    const nextTab = LANE_TABS[nextIndex];
+    if (nextTab) {
+      handleSelectLane(nextTab.lane);
+      laneTabRefs.current[nextIndex]?.focus();
+    }
+  };
+
+  const hasChainEntries = (selectedDossier?.hashChain.length ?? 0) > 0;
+  const isChainVerified =
+    selectedDossier && hasChainEntries
+      ? verifyHashChainLinkage(selectedDossier.hashChain) &&
+        selectedDossier.chainIntegrityVerified
+      : false;
 
   const lsfoBadge = selectedDossier ? getLsfoBadgeSpec(selectedDossier) : null;
 
@@ -291,7 +339,7 @@ export function QaAuditPage() {
           aria-label="QA disposition queue lanes"
           className="inline-flex flex-wrap items-center gap-1.5 rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-xs"
         >
-          {LANE_TABS.map((tab) => {
+          {LANE_TABS.map((tab, index) => {
             const selected = activeLane === tab.lane;
             const count =
               tab.lane === 'MANDATORY_QUARANTINE_HOLD'
@@ -300,9 +348,16 @@ export function QaAuditPage() {
             return (
               <button
                 key={tab.lane}
+                ref={(el) => {
+                  laneTabRefs.current[index] = el;
+                }}
+                id={`qa-lane-tab-${tab.lane}`}
                 type="button"
                 role="tab"
                 aria-selected={selected}
+                aria-controls={`qa-lane-panel-${tab.lane}`}
+                tabIndex={selected ? 0 : -1}
+                onKeyDown={(event) => handleLaneTabKeyDown(event, index)}
                 onClick={() => handleSelectLane(tab.lane)}
                 className={cn(
                   'inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors',
@@ -329,7 +384,12 @@ export function QaAuditPage() {
       </div>
 
       {/* Main Split Workspace */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+      <div
+        role="tabpanel"
+        id={`qa-lane-panel-${activeLane}`}
+        aria-labelledby={`qa-lane-tab-${activeLane}`}
+        className="grid grid-cols-1 gap-5 lg:grid-cols-12"
+      >
         {/* Left: Lane Batch Queue */}
         <aside
           aria-label="QA batch queue"
@@ -671,9 +731,11 @@ export function QaAuditPage() {
                   <span
                     className={cn(
                       'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-mono font-bold tracking-wider',
-                      isChainVerified
-                        ? 'border-emerald-200 bg-emerald-50 text-[#059669]'
-                        : 'border-red-200 bg-red-50 text-[#DC2626]',
+                      !hasChainEntries
+                        ? 'border-amber-200 bg-amber-50 text-[#D97706]'
+                        : isChainVerified
+                          ? 'border-emerald-200 bg-emerald-50 text-[#059669]'
+                          : 'border-red-200 bg-red-50 text-[#DC2626]',
                     )}
                   >
                     {isChainVerified ? (
@@ -681,9 +743,11 @@ export function QaAuditPage() {
                     ) : (
                       <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
                     )}
-                    {isChainVerified
-                      ? 'CHAIN INTEGRITY VERIFIED'
-                      : 'CHAIN INTEGRITY UNVERIFIED'}
+                    {!hasChainEntries
+                      ? 'GENESIS ENTRY PENDING'
+                      : isChainVerified
+                        ? 'CHAIN INTEGRITY VERIFIED'
+                        : 'CHAIN INTEGRITY UNVERIFIED'}
                   </span>
                 </div>
 
