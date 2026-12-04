@@ -47,6 +47,19 @@ describe('PublicVerifyPage (/verify)', () => {
     expect(screen.getByText(/Hard freeze \(-2\.5°C\) locked/i)).toBeInTheDocument();
   });
 
+  it('flags agitated pegfilgrastim lot (LOT-PEG-BUMP-03) as QUARANTINED — DO NOT DISPENSE', async () => {
+    renderVerifyPage();
+
+    fireEvent.click(screen.getByRole('button', { name: 'LOT-PEG-BUMP-03' }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/QUARANTINED — DO NOT DISPENSE/i),
+      ).toBeInTheDocument();
+    });
+    expect(screen.getByText(/High-G agitation shock/i)).toBeInTheDocument();
+  });
+
   it('reports NOT TRACKED for unknown lot numbers', async () => {
     renderVerifyPage();
 

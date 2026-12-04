@@ -1040,13 +1040,19 @@ def health_check() -> dict[str, Any]:
     }
 
 
-@app.post("/api/v1/system/replay-mode")
+@app.post("/api/v1/system/replay-mode", dependencies=[Depends(verify_qa_key)])
 def toggle_replay_mode_v1(body: dict[str, Any] | None = None) -> dict[str, Any]:
     """Toggle offline REPLAY_MODE cleanly for zero-network resilience."""
     body = body or {}
     val = body.get("replayMode") if "replayMode" in body else body.get("replay_mode")
     enabled = set_replay_mode(bool(val) if val is not None else not get_replay_mode())
-    return {"replay_mode": enabled, "ml_residual_enabled": get_settings().ml_residual_enabled}
+    ml_enabled = get_settings().ml_residual_enabled
+    return {
+        "replayMode": enabled,
+        "replay_mode": enabled,
+        "mlResidualEnabled": ml_enabled,
+        "ml_residual_enabled": ml_enabled,
+    }
 
 
 @app.post("/batches", dependencies=[Depends(verify_qa_key)])
@@ -1477,6 +1483,17 @@ async def trigger_demo_scenario(
         demo_ambient_override_c = None
         redis_store.set_demo_ambient_override(None)
         with get_session() as session:
+            existing_rows = session.execute(
+                select(telemetry_logs.c.id).where(telemetry_logs.c.batch_id == batch_id).limit(1)
+            ).first()
+            if existing_rows is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"ALCOA+ append-only audit ledger blocks deleting committed telemetry for '{batch_id}'. "
+                        "Dispatch a new batch_id to start a clean run."
+                    ),
+                )
             reset_batch_data(session, batch_id)
         await _publish_ws({"event": "batch_reset", "batch_id": batch_id})
         return {"scenario": scenario, "batch_id": batch_id, "status": "RESET_COMPLETE"}
@@ -1670,7 +1687,7 @@ def _build_audit_dossier_with_session(session: Session, batch_id: str) -> dict[s
         {
             "recommended_disposition": batch["release_lane"],
             "lsfo_routing": batch["lsfo_priority"],
-            "requires_human_qp_signature": batch["release_lane"] != "ZERO_TOUCH",
+            "requires_human_qp_signature": batch["release_lane"] not in {"ZERO_TOUCH", "ZERO_TOUCH_ELIGIBLE"},
             "qp_name": latest_signoff["qp_name"],
             "qp_license_id": latest_signoff["qp_license_id"],
             "decision": latest_signoff["decision"],
@@ -1685,10 +1702,14 @@ def _build_audit_dossier_with_session(session: Session, batch_id: str) -> dict[s
         else {
             "recommended_disposition": batch["release_lane"],
             "lsfo_routing": batch["lsfo_priority"],
-            "requires_human_qp_signature": batch["release_lane"] != "ZERO_TOUCH",
+            "requires_human_qp_signature": batch["release_lane"] not in {"ZERO_TOUCH", "ZERO_TOUCH_ELIGIBLE"},
             "qp_name": None,
             "qp_license_id": None,
-            "decision": "PENDING_QP_REVIEW" if batch["release_lane"] != "ZERO_TOUCH" else "AUTO_ELIGIBLE",
+            "decision": (
+                "PENDING_QP_REVIEW"
+                if batch["release_lane"] not in {"ZERO_TOUCH", "ZERO_TOUCH_ELIGIBLE"}
+                else "AUTO_ELIGIBLE"
+            ),
             "current_dossier_sha256": current_dossier_hash,
             "signature_valid_for_current_state": False,
             "signed_at": None,

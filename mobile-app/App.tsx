@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -25,6 +25,7 @@ interface BoxItem {
 
 interface BatchResult {
   batch_number: string;
+  lot_number?: string;
   drug_name: string;
   truck_id: string;
   route: string;
@@ -34,6 +35,7 @@ interface BatchResult {
   sla_remaining_min: number;
   responded_by: string | null;
   scanned_code?: string;
+  source?: string;
   matched_box?: BoxItem;
   boxes: BoxItem[];
 }
@@ -87,17 +89,46 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
+  const scanLockRef = useRef(false);
+  const requestSeqRef = useRef(0);
+
+  const normalizedBaseUrl = apiUrl.trim().replace(/\/+$/, '');
+
+  const fetchScannerJson = useCallback(
+    async (path: string, init?: RequestInit) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10000);
+      try {
+        const res = await fetch(`${normalizedBaseUrl}${path}`, {
+          ...init,
+          signal: controller.signal,
+        });
+        const text = await res.text();
+        let data: any = null;
+        if (text) {
+          try {
+            data = JSON.parse(text);
+          } catch {
+            data = null;
+          }
+        }
+        return { ok: res.ok, status: res.status, data };
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    [normalizedBaseUrl]
+  );
 
   const fetchAllBatches = useCallback(async () => {
     try {
-      const res = await fetch(`${apiUrl.replace(/\/$/, '')}/api/v1/scanner/batches`);
-      if (!res.ok) return;
-      const data = await res.json();
-      setAllBatches(data.batches || []);
+      const res = await fetchScannerJson('/api/v1/scanner/batches');
+      if (!res.ok || !res.data) return;
+      setAllBatches(res.data.batches || []);
     } catch {
       // Ignore silent background refresh error
     }
-  }, [apiUrl]);
+  }, [fetchScannerJson]);
 
   useEffect(() => {
     fetchAllBatches();
@@ -106,33 +137,36 @@ export default function App() {
   const handleScanCode = async (targetCode: string) => {
     const trimmed = targetCode.trim();
     if (!trimmed) return;
+    const seq = ++requestSeqRef.current;
     setCodeInput(trimmed);
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetch(
-        `${apiUrl.replace(/\/$/, '')}/api/v1/scanner/scan/${encodeURIComponent(trimmed)}`
-      );
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.detail || `Code not found (${res.status})`);
+      const res = await fetchScannerJson(`/api/v1/scanner/scan/${encodeURIComponent(trimmed)}`);
+      if (seq !== requestSeqRef.current) return;
+      if (!res.ok || !res.data) {
+        setErrorMsg(res.data?.detail || `Code not found (${res.status})`);
       } else {
-        setScanResult(data);
+        setScanResult(res.data);
       }
       await fetchAllBatches();
     } catch {
-      setErrorMsg(`Cannot reach ${apiUrl}. Tap "Server" below to set your PC's Wi-Fi IP.`);
+      if (seq !== requestSeqRef.current) return;
+      setErrorMsg(`Cannot reach ${normalizedBaseUrl}. Tap "Server" below to set your PC's Wi-Fi IP.`);
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   const handleRespond = async (batchNumber: string) => {
+    const seq = ++requestSeqRef.current;
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetch(
-        `${apiUrl.replace(/\/$/, '')}/api/v1/scanner/respond/${encodeURIComponent(batchNumber)}`,
+      const res = await fetchScannerJson(
+        `/api/v1/scanner/respond/${encodeURIComponent(batchNumber)}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -143,54 +177,70 @@ export default function App() {
           }),
         }
       );
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.detail || 'Could not save response');
+      if (seq !== requestSeqRef.current) return;
+      if (!res.ok || !res.data) {
+        setErrorMsg(res.data?.detail || `Could not save response (${res.status})`);
       } else {
-        setScanResult(data);
+        setScanResult(res.data);
       }
       await fetchAllBatches();
     } catch {
+      if (seq !== requestSeqRef.current) return;
       setErrorMsg('Network error while saving response.');
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   const handleSimulateTimeout = async (batchNumber: string) => {
+    const seq = ++requestSeqRef.current;
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetch(
-        `${apiUrl.replace(/\/$/, '')}/api/v1/scanner/simulate-timeout/${encodeURIComponent(batchNumber)}?elapsed_min=20`,
+      const res = await fetchScannerJson(
+        `/api/v1/scanner/simulate-timeout/${encodeURIComponent(batchNumber)}?elapsed_min=20`,
         { method: 'POST' }
       );
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.detail || 'Timeout simulation failed');
+      if (seq !== requestSeqRef.current) return;
+      if (!res.ok || !res.data) {
+        setErrorMsg(res.data?.detail || `Timeout simulation failed (${res.status})`);
       } else {
-        setScanResult(data);
+        setScanResult(res.data);
       }
       await fetchAllBatches();
     } catch {
+      if (seq !== requestSeqRef.current) return;
       setErrorMsg('Network error while simulating timeout.');
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   const handleReset = async () => {
+    const seq = ++requestSeqRef.current;
     setLoading(true);
     setErrorMsg(null);
     try {
-      await fetch(`${apiUrl.replace(/\/$/, '')}/api/v1/scanner/reset`, { method: 'POST' });
-      setScanResult(null);
-      setCodeInput('');
+      const res = await fetchScannerJson('/api/v1/scanner/reset', { method: 'POST' });
+      if (seq !== requestSeqRef.current) return;
+      if (!res.ok) {
+        setErrorMsg(res.data?.detail || `Reset failed (${res.status})`);
+      } else {
+        setScanResult(null);
+        setCodeInput('');
+      }
       await fetchAllBatches();
     } catch {
+      if (seq !== requestSeqRef.current) return;
       setErrorMsg('Network error while resetting batches.');
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -202,6 +252,7 @@ export default function App() {
         return;
       }
     }
+    scanLockRef.current = false;
     setScannerOpen(true);
   };
 
@@ -321,7 +372,10 @@ export default function App() {
                       {badgeStyle(scanResult.verdict).label}
                     </Text>
                   </View>
-                  <Text style={styles.truckTag}>{scanResult.truck_id}</Text>
+                  <Text style={styles.truckTag}>
+                    {scanResult.truck_id}
+                    {scanResult.source === 'live_database' ? ' · LIVE DB' : ''}
+                  </Text>
                 </View>
 
                 <Text style={styles.resultHeading}>{scanResult.batch_number}</Text>
@@ -405,14 +459,16 @@ export default function App() {
                   </Text>
                 </TouchableOpacity>
 
-                <TouchableOpacity
-                  style={styles.tactileBtn}
-                  onPress={() => handleSimulateTimeout(scanResult.batch_number)}
-                >
-                  <Text style={[styles.tactileBtnText, { color: PALETTE.spoiled }]}>
-                    Simulate No-Response Timeout (20m)
-                  </Text>
-                </TouchableOpacity>
+                {scanResult.source !== 'live_database' && (
+                  <TouchableOpacity
+                    style={styles.tactileBtn}
+                    onPress={() => handleSimulateTimeout(scanResult.batch_number)}
+                  >
+                    <Text style={[styles.tactileBtnText, { color: PALETTE.spoiled }]}>
+                      Simulate No-Response Timeout (20m)
+                    </Text>
+                  </TouchableOpacity>
+                )}
               </>
             )}
 
@@ -437,7 +493,9 @@ export default function App() {
             barcodeScannerSettings={{
               barcodeTypes: ['qr', 'code128', 'ean13', 'code39'],
             }}
-            onBarcodeScanned={({ data }) => {
+            onBarcodeScanned={({ data }: { data: string }) => {
+              if (scanLockRef.current || !data) return;
+              scanLockRef.current = true;
               setScannerOpen(false);
               handleScanCode(data);
             }}

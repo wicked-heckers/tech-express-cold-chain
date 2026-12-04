@@ -3018,10 +3018,20 @@ def test_hardware_sim_1min_packet_generation() -> None:
     from scripts.hardware_sim_1min import build_packet_for_tick
 
     t0 = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
-    for idx in range(30):
-        raw = build_packet_for_tick("SHIP-SIM-01", "GW-01", idx, 30, "all_scenarios", t0 + timedelta(minutes=idx))
+    packets = [
+        build_packet_for_tick("SHIP-SIM-01", "GW-01", idx, 30, "all_scenarios", t0 + timedelta(minutes=idx))
+        for idx in range(30)
+    ]
+    for raw in packets:
         validated = V1TelemetryIngestIn(**raw)
         assert validated.shipment_id == "SHIP-SIM-01"
+    # Monotonic TOR burn (ticks 8..12), compressor kill (18..21), and aligned rear probe in backfill (27)
+    tor_temps = [packets[i]["temps"]["glycol_core_c"] for i in range(8, 13)]
+    assert tor_temps == sorted(tor_temps)
+    kill_temps = [packets[i]["temps"]["glycol_core_c"] for i in range(18, 22)]
+    assert kill_temps == sorted(kill_temps)
+    assert packets[27]["is_backfilled"] is True
+    assert packets[27]["temps"]["rear_door_c"] > 10.0
 
 
 def test_v1_status_sync_with_api_shipments_and_ist_segment_labels(isolated_db: str) -> None:
@@ -3092,6 +3102,14 @@ def test_v1_simulator_control_injectors_and_stress_test_segment_sync(isolated_db
         dash = client.get("/api/v1/shipments/V1-SIM-CTRL/dashboard").json()
         assert dash["life_expectancy_summary"]["freeze_locked"] is True
         assert any(s["segment_type"] == "FREEZE_CRITICAL" for s in dash["highlighted_segments"])
+        # Verify batch_status row in DB also persisted freeze_locked + QUARANTINE_HOLD_FREEZE_LOCKED
+        from database import get_batch_status, get_session as _gs
+
+        with _gs() as s:
+            st = get_batch_status(s, "V1-SIM-CTRL")
+            assert st is not None
+            assert bool(st["freeze_locked"]) is True
+            assert st["usability_verdict"] == "QUARANTINE_HOLD_FREEZE_LOCKED"
 
 
 def test_v1_edge_cases_validation_409_and_prod_auth_guards(
@@ -3148,4 +3166,58 @@ def test_v1_edge_cases_validation_409_and_prod_auth_guards(
             },
         ).status_code == 401
         assert client.post("/api/v1/simulator/control", json={"action": "status"}).status_code == 403
-        assert client.get("/api/v1/public/verify/LOT-V1-EDGE-01").status_code == 200
+        assert client.get("/api/v1/qa/queues").status_code == 401
+        assert client.get("/api/v1/shipments/V1-EDGE-01/verify-chain").status_code == 401
+        assert client.get("/api/v1/shipments/V1-EDGE-01/audit-pdf").status_code == 401
+        assert client.post("/api/v1/system/replay-mode", json={"replayMode": False}).status_code == 401
+        assert client.get("/api/v1/public/verify/lot-v1-edge-01").status_code == 200
+
+
+def test_v1_qa_signoff_quarantine_guard_dossier_hash_and_alcoa_reset_409(isolated_db: str) -> None:
+    from main import app
+
+    with TestClient(app) as client:
+        # 1. Non-quarantined optimal v1 shipment maps to ZERO_TOUCH_RELEASED (not MANDATORY_QUARANTINE_HOLD)
+        client.post("/api/v1/shipments", json={"shipment_id": "V1-QA-GOOD", "drug_id": "adalimumab"})
+        queue_map = {q["shipmentId"]: q for q in client.get("/api/v1/qa/queues").json()["items"]}
+        assert queue_map["V1-QA-GOOD"]["lane"] == "ZERO_TOUCH_RELEASED"
+
+        sign_ok = client.post(
+            "/api/v1/qa/V1-QA-GOOD/signoff",
+            json={
+                "qa_officer_name": "Dr. Ananya Sen",
+                "qa_license_id": "CDSCO-QP-7741",
+                "decision": "APPROVED",
+                "justification": "Continuous 2-8C telemetry and unbroken hash chain verified.",
+            },
+        )
+        assert sign_ok.status_code == 200
+        dossier = client.get("/audit-dossier/V1-QA-GOOD").json()
+        assert dossier["qa_qp_signoff_block"]["signature_valid_for_current_state"] is True
+
+        # 2. Freeze-locked v1 shipment blocks APPROVED signoff with 409 Conflict
+        client.post("/api/v1/shipments", json={"shipment_id": "V1-QA-FRZ", "drug_id": "insulin_glargine"})
+        client.post(
+            "/api/v1/telemetry/ingest",
+            json={
+                "shipment_id": "V1-QA-FRZ",
+                "event_ts_utc": datetime.now(timezone.utc).isoformat(),
+                "temp_core_c": -2.2,
+                "temp_air_c": -3.0,
+            },
+        )
+        sign_block = client.post(
+            "/api/v1/qa/V1-QA-FRZ/signoff",
+            json={
+                "qa_officer_name": "Dr. Ananya Sen",
+                "qa_license_id": "CDSCO-QP-7741",
+                "decision": "APPROVED",
+                "justification": "Attempt release despite hard freeze excursion.",
+            },
+        )
+        assert sign_block.status_code == 409
+
+        # 3. ALCOA+ append-only blocks /demo/trigger/reset_batch once rows exist cleanly (409 instead of 500)
+        reset_res = client.post("/demo/trigger/reset_batch?batch_id=V1-QA-FRZ")
+        assert reset_res.status_code == 409
+        assert "ALCOA+" in reset_res.json()["detail"]

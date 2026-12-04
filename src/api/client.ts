@@ -1097,6 +1097,82 @@ function buildFallbackDashboardV1(id: string): ShipmentDashboardV1 {
     };
   });
 
+  const hasTorBudget = drug.tor_budget_minutes > 0;
+  const torConsumedMin = hasTorBudget
+    ? Math.round((detail.antiTamper.torConsumedPct / 100) * drug.tor_budget_minutes)
+    : 0;
+  const torRemainingMin = hasTorBudget
+    ? Math.max(0, Math.round(drug.tor_budget_minutes - torConsumedMin))
+    : 0;
+  const pctRemaining = hasTorBudget
+    ? detail.antiTamper.torRemainingPct
+    : detail.hardFreezeLockout || detail.summary.status === 'LOCKED'
+      ? 0
+      : 100;
+
+  const usabilityVerdict = detail.hardFreezeLockout
+    ? 'QUARANTINE_HOLD_FREEZE_LOCKED'
+    : detail.summary.status === 'LOCKED'
+      ? 'QUARANTINE_HOLD_EXCURSION'
+      : hasTorBudget && torConsumedMin > 0
+        ? 'TOR_BUDGET_ACTIVE'
+        : 'OPTIMAL_COLD_CHAIN';
+  const lifeExpectancyStatus = detail.hardFreezeLockout
+    ? 'IRREVERSIBLE_FREEZE_LOCKOUT'
+    : detail.summary.status === 'LOCKED'
+      ? 'EXCURSION_REQUIRES_MANUFACTURER_QA_ASSESSMENT'
+      : hasTorBudget && torConsumedMin > 0
+        ? 'TOR_ACTIVE_WITHIN_LABEL'
+        : 'OPTIMAL_2_TO_8C';
+
+  const highlighted_segments: ShipmentDashboardV1['highlighted_segments'] = [];
+  for (const pt of telemetry_1m) {
+    if (pt.anomaly_type === 'NONE') {
+      continue;
+    }
+    const prev = highlighted_segments[highlighted_segments.length - 1];
+    const color =
+      pt.anomaly_type === 'FREEZE_CRITICAL' || pt.anomaly_type === 'CEILING_BREACH'
+        ? '#DC2626'
+        : pt.anomaly_type === 'BENIGN_DOOR_SPIKE'
+          ? '#2563EB'
+          : '#D97706';
+    const severity =
+      pt.anomaly_type === 'FREEZE_CRITICAL' || pt.anomaly_type === 'CEILING_BREACH'
+        ? 'CRITICAL'
+        : pt.anomaly_type === 'BENIGN_DOOR_SPIKE'
+          ? 'INFO_SUPPRESSED'
+          : 'WARNING';
+    if (prev && prev.segment_type === pt.anomaly_type) {
+      prev.end_ts_utc = pt.timestamp;
+      prev.end_time_label_ist = pt.time_label;
+      prev.duration_minutes += 1;
+      prev.peak_temp_c = Math.max(prev.peak_temp_c, pt.temp_core_c);
+      prev.min_temp_c = Math.min(prev.min_temp_c, pt.temp_core_c);
+      prev.max_rate_c_per_min = Math.max(prev.max_rate_c_per_min, Math.abs(pt.delta_core_1m));
+      prev.tor_minutes_deducted += pt.tor_minutes_deducted;
+    } else {
+      highlighted_segments.push({
+        segment_type: pt.anomaly_type,
+        severity,
+        start_ts_utc: pt.timestamp,
+        end_ts_utc: pt.timestamp,
+        start_time_label_ist: pt.time_label,
+        end_time_label_ist: pt.time_label,
+        duration_minutes: 1,
+        start_temp_c: pt.temp_core_c,
+        peak_temp_c: pt.temp_core_c,
+        min_temp_c: pt.temp_core_c,
+        max_rate_c_per_min: Math.abs(pt.delta_core_1m),
+        peak_shock_g: pt.peak_shock_g,
+        tor_minutes_deducted: pt.tor_minutes_deducted,
+        summary_reason: `${pt.anomaly_type.replaceAll('_', ' ')} detected in replay trace`,
+        chart_color_hex: color,
+        is_active: true,
+      });
+    }
+  }
+
   return {
     shipment: {
       shipment_id: detail.summary.id,
@@ -1112,30 +1188,30 @@ function buildFallbackDashboardV1(id: string): ShipmentDashboardV1 {
     drug,
     life_expectancy_summary: {
       tor_budget_minutes: drug.tor_budget_minutes,
-      tor_consumed_minutes: Math.round(detail.antiTamper.torConsumedPct * 10),
-      tor_remaining_minutes: Math.round((detail.antiTamper.torRemainingPct / 100) * drug.tor_budget_minutes),
-      pct_remaining: detail.antiTamper.torRemainingPct,
-      projected_exhaustion_minutes: drug.tor_budget_minutes,
+      tor_consumed_minutes: torConsumedMin,
+      tor_remaining_minutes: torRemainingMin,
+      pct_remaining: pctRemaining,
+      projected_exhaustion_minutes: hasTorBudget ? torRemainingMin : 0,
       tor_clock_started_utc: null,
       projected_expiry_utc: null,
       total_monitored_minutes: telemetry_1m.length,
-      nominal_compliance_pct: 92.0,
+      nominal_compliance_pct: Number(
+        (
+          (telemetry_1m.filter((p) => p.temp_core_c >= 2 && p.temp_core_c <= 8).length /
+            Math.max(1, telemetry_1m.length)) *
+          100
+        ).toFixed(1),
+      ),
       freeze_locked: detail.hardFreezeLockout,
       ceiling_breached: detail.summary.status === 'LOCKED' && !detail.hardFreezeLockout,
       agitation_locked: false,
-      usability_verdict: detail.hardFreezeLockout
-        ? 'QUARANTINE_HOLD_FREEZE_LOCKED'
-        : detail.summary.status === 'LOCKED'
-          ? 'QUARANTINE_HOLD_EXCURSION'
-          : detail.antiTamper.torConsumedPct > 0
-            ? 'TOR_BUDGET_ACTIVE'
-            : 'OPTIMAL_COLD_CHAIN',
-      life_expectancy_status: detail.hardFreezeLockout ? 'IRREVERSIBLE_FREEZE_LOCKOUT' : 'OPTIMAL_2_TO_8C',
+      usability_verdict: usabilityVerdict,
+      life_expectancy_status: lifeExpectancyStatus,
       policy_badge: drug.tor_policy,
       warning_banner: detail.opsBanner?.detail ?? null,
     },
     telemetry_1m,
-    highlighted_segments: [],
+    highlighted_segments,
     mkt_vs_engine_comparator: {
       usp_mkt_c: detail.uspMktC,
       mkt_verdict: detail.uspMktPass ? 'PASS' : 'FAIL',
@@ -1294,30 +1370,56 @@ export function verifyPublicBatch(
           },
         };
       }
-      if (q === 'LOT-INS-FREEZE-02' || q === 'LOT-BEV-BREACH-01') {
+      if (
+        q === 'LOT-INS-FREEZE-02' ||
+        q === 'LOT-BEV-BREACH-01' ||
+        q === 'LOT-PEG-BUMP-03'
+      ) {
+        const isIns = q.includes('INS');
+        const isPeg = q.includes('PEG');
         return {
           found: true,
           query: q,
           verdict: 'QUARANTINED_DO_NOT_DISPENSE',
           verdict_label: 'QUARANTINED — DO NOT DISPENSE',
-          drug_name: q.includes('INS') ? 'Insulin Glargine (Lantus)' : 'Bevacizumab (Avastin)',
+          drug_name: isIns
+            ? 'Insulin Glargine (Lantus)'
+            : isPeg
+              ? 'Pegfilgrastim (Neulasta)'
+              : 'Bevacizumab (Avastin)',
           lot_number: q,
           leg_count: 1,
           legs: [
             {
-              shipment_id: q.includes('INS') ? 'SHIP-INS-FREEZE-003' : 'SHIP-BEV-STRICT-002',
+              shipment_id: isIns
+                ? 'SHIP-INS-FREEZE-003'
+                : isPeg
+                  ? 'SHIP-PEG-BUMP-004'
+                  : 'SHIP-BEV-STRICT-002',
               lot_number: q,
-              drug_id: q.includes('INS') ? 'insulin_glargine' : 'bevacizumab',
-              drug_name: q.includes('INS') ? 'Insulin Glargine (Lantus)' : 'Bevacizumab (Avastin)',
-              corridor: 'Kolkata CFA → Cuttack AHPGIC (NH-16)',
-              packaging_tier: 'EPS_GEL',
-              usability_verdict: q.includes('INS')
+              drug_id: isIns
+                ? 'insulin_glargine'
+                : isPeg
+                  ? 'pegfilgrastim'
+                  : 'bevacizumab',
+              drug_name: isIns
+                ? 'Insulin Glargine (Lantus)'
+                : isPeg
+                  ? 'Pegfilgrastim (Neulasta)'
+                  : 'Bevacizumab (Avastin)',
+              corridor: isPeg
+                ? 'Siliguri CFA → GMCH Guwahati (NH-12-27)'
+                : 'Kolkata CFA → Cuttack AHPGIC (NH-16)',
+              packaging_tier: isIns ? 'EPS_GEL' : 'VIP_PCM',
+              usability_verdict: isIns
                 ? 'QUARANTINE_HOLD_FREEZE_LOCKED'
-                : 'QUARANTINE_HOLD_EXCURSION',
-              tor_remaining_pct: 0,
-              tor_consumed_minutes: 15,
-              freeze_locked: q.includes('INS'),
-              agitation_locked: false,
+                : isPeg
+                  ? 'QUARANTINE_HOLD_AGITATION'
+                  : 'QUARANTINE_HOLD_EXCURSION',
+              tor_remaining_pct: isPeg ? 98.5 : 0,
+              tor_consumed_minutes: isPeg ? 42 : 15,
+              freeze_locked: isIns,
+              agitation_locked: isPeg,
               chain_verified: true,
               verified_records: 40,
               qa_decision: null,
@@ -1325,10 +1427,30 @@ export function verifyPublicBatch(
             },
           ],
           checks: {
-            thermal_tor: { status: q.includes('INS') ? 'PASS' : 'FAIL', detail: q.includes('INS') ? 'Freeze event' : 'Strict ceiling breached' },
-            freeze_lock: { status: q.includes('INS') ? 'FAIL' : 'PASS', detail: q.includes('INS') ? 'Hard freeze (-2.5°C) locked' : 'Zero freeze excursions' },
-            road_bump_imu: { status: 'PASS', detail: 'No agitation/tilt breach' },
-            sha256_chain: { status: 'PASS', detail: 'ALCOA+ SHA-256 unbroken across 40 logs' },
+            thermal_tor: {
+              status: isIns || isPeg ? 'PASS' : 'FAIL',
+              detail: isIns
+                ? 'Freeze event'
+                : isPeg
+                  ? 'Within 48h TOR envelope'
+                  : 'Strict ceiling breached',
+            },
+            freeze_lock: {
+              status: isIns ? 'FAIL' : 'PASS',
+              detail: isIns
+                ? 'Hard freeze (-2.5°C) locked'
+                : 'Zero freeze excursions (>= 0°C)',
+            },
+            road_bump_imu: {
+              status: isPeg ? 'FAIL' : 'PASS',
+              detail: isPeg
+                ? 'High-G agitation shock (6.2G / 48° tilt) detected'
+                : 'No agitation/tilt breach',
+            },
+            sha256_chain: {
+              status: 'PASS',
+              detail: 'ALCOA+ SHA-256 unbroken across 40 logs',
+            },
           },
         };
       }

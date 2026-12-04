@@ -298,7 +298,11 @@ def _persist_evaluation_to_batch(
     verdict = eval_res["usability_verdict"]
     is_quarantined = verdict.startswith("QUARANTINE_") or verdict == "VERIFY_FORMULATION_LABEL"
     status_str = "QUARANTINED" if is_quarantined else ("WARNING" if verdict == "TOR_BUDGET_ACTIVE" else "SAFE")
-    release_lane = "QUARANTINE_LOCKOUT" if is_quarantined else "ZERO_TOUCH_ELIGIBLE"
+    release_lane = (
+        "QUARANTINE_LOCKOUT"
+        if is_quarantined
+        else ("HUMAN_QA_HOLD" if verdict == "TOR_BUDGET_ACTIVE" else "ZERO_TOUCH")
+    )
     lsfo_priority = (
         "HIGH_PRIORITY_DISPATCH"
         if verdict == "TOR_BUDGET_ACTIVE"
@@ -550,7 +554,25 @@ def seed_v1_demo_shipments() -> None:
     with get_session() as session:
         for spec in specs:
             sid = spec["shipment_id"]
-            if get_batch_status(session, sid) is not None:
+            existing_bs = get_batch_status(session, sid)
+            if existing_bs is not None:
+                # Repair previously seeded rows if clinical TOR/verdict metadata was out of sync
+                drug = get_drug_catalog_entry(session, spec["drug_id"])
+                rows = get_batch_telemetry_rows(session, sid)
+                if (
+                    drug
+                    and rows
+                    and (
+                        float(existing_bs.get("tor_budget_minutes", 0.0)) != float(drug.get("tor_budget_minutes", 0.0))
+                        or (
+                            float(drug.get("tor_budget_minutes", 0.0)) > 0.0
+                            and float(existing_bs.get("tor_remaining_min", 0.0)) < float(drug.get("tor_budget_minutes", 0.0))
+                            and float(existing_bs.get("tor_consumed_minutes", 0.0)) == 0.0
+                        )
+                    )
+                ):
+                    eval_res = evaluate_drug_timeline(rows, drug)
+                    _persist_evaluation_to_batch(session, sid, drug, spec["packaging_tier"], eval_res, rows[-1])
                 continue
             register_batch_manifest(
                 session,
@@ -1000,7 +1022,7 @@ def inject_v1_scenario(scenario: str, shipment_id: str = "SHIP-ADA-TOR-001") -> 
     }
 
 
-@router.get("/qa/queues")
+@router.get("/qa/queues", dependencies=[Depends(_require_qa_key)])
 def get_v1_qa_queues() -> dict[str, Any]:
     """Return two-lane QA queues (Zero-Touch Released vs Mandatory Quarantine Hold)."""
     from api_frontend import list_qa_queue_api
@@ -1011,14 +1033,20 @@ def get_v1_qa_queues() -> dict[str, Any]:
 @router.post("/qa/{shipment_id}/signoff", dependencies=[Depends(_require_qa_key)])
 def submit_v1_qa_signoff(shipment_id: str, req: V1QaSignoffIn) -> dict[str, Any]:
     """Electronic QA officer disposition sign-off with ALCOA+ dossier hash binding."""
+    from main import _build_audit_dossier, _compute_dossier_payload_hash, publish_ws_sync
+
     with get_session() as session:
         acquire_batch_lock(session, shipment_id)
         bs = get_batch_status(session, shipment_id)
         if not bs:
             raise HTTPException(status_code=404, detail=f"Shipment '{shipment_id}' not found.")
+        if req.decision == "APPROVED" and bs["release_lane"] == "QUARANTINE_LOCKOUT":
+            raise HTTPException(status_code=409, detail="Cannot approve QUARANTINE_LOCKOUT shipment.")
         chain = verify_hash_chain(session, shipment_id)
         if not chain.get("valid"):
             raise HTTPException(status_code=409, detail="Hash chain verification failed; cannot sign off tampered ledger.")
+        full_dossier = _build_audit_dossier(shipment_id, session=session)
+        dossier_sha = _compute_dossier_payload_hash(full_dossier)
         signoff = record_qp_signoff(
             session,
             batch_id=shipment_id,
@@ -1026,12 +1054,13 @@ def submit_v1_qa_signoff(shipment_id: str, req: V1QaSignoffIn) -> dict[str, Any]
             qp_license_id=req.qa_license_id,
             decision=req.decision,
             notes=req.justification,
-            dossier_sha256=str(chain.get("head_hash") or ""),
+            dossier_sha256=dossier_sha,
         )
+    publish_ws_sync({"type": "fleet_update", "batch_id": shipment_id, "event": f"signed_off:{req.decision}"})
     return {"shipment_id": shipment_id, "signoff": signoff}
 
 
-@router.get("/shipments/{shipment_id}/verify-chain")
+@router.get("/shipments/{shipment_id}/verify-chain", dependencies=[Depends(_require_qa_key)])
 def verify_v1_chain(shipment_id: str) -> dict[str, Any]:
     """Verify unbroken SHA-256 hash chain for a shipment."""
     with get_session() as session:
@@ -1040,7 +1069,7 @@ def verify_v1_chain(shipment_id: str) -> dict[str, Any]:
         return verify_hash_chain(session, shipment_id)
 
 
-@router.get("/shipments/{shipment_id}/audit-pdf")
+@router.get("/shipments/{shipment_id}/audit-pdf", dependencies=[Depends(_require_qa_key)])
 def download_v1_audit_pdf(shipment_id: str) -> Response:
     """Stream ALCOA+ Audit PDF including Highlighted Temperature Spikes & Change Events table."""
     from api_frontend import _build_qa_dossier

@@ -4,6 +4,7 @@ import {
   BIOLOGIC_LIST,
   BIOLOGICS,
   getBiologicProfile,
+  resolveBiologicProfileSafe,
 } from '../biologics';
 
 const EXPECTED_IDS: BiologicId[] = [
@@ -113,5 +114,10 @@ describe('Biologics molecule state machine (src/data/biologics.ts)', () => {
     expect(() => getBiologicProfile('unknown_id' as BiologicId)).toThrow(
       /Unknown biologic ID/i,
     );
+
+    const bev = resolveBiologicProfileSafe('bevacizumab');
+    expect(bev.id).toBe('bevacizumab');
+    expect(bev.torBudgetHours).toBe(0);
+    expect(bev.lsfoEligibleWarm).toBe(false);
   });
 });

@@ -468,7 +468,11 @@ def _build_qa_dossier(session: Any, bs: dict[str, Any]) -> dict[str, Any]:
     chain = verify_hash_chain(session, batch_id)
     rows = get_batch_telemetry_rows(session, batch_id)
     signoff = get_latest_qp_signoff(session, batch_id)
-    lane = "ZERO_TOUCH_RELEASED" if bs["release_lane"] == "ZERO_TOUCH" else "MANDATORY_QUARANTINE_HOLD"
+    lane = (
+        "ZERO_TOUCH_RELEASED"
+        if bs["release_lane"] in {"ZERO_TOUCH", "ZERO_TOUCH_ELIGIBLE"}
+        else "MANDATORY_QUARANTINE_HOLD"
+    )
 
     hash_entries = [
         {
@@ -1108,7 +1112,7 @@ def run_stress_test_api(shipment_id: str, req: StressTestIn) -> dict[str, Any]:
     )
     _process_packet_sync(pkt, dt_min=0.05)
     from api_v1 import _resolve_drug_for_batch
-    from database import get_batch_telemetry_rows, replace_excursion_segments
+    from database import get_batch_telemetry_rows, replace_excursion_segments, upsert_batch_status
     from drug_life_engine import evaluate_drug_timeline
 
     with get_session() as session:
@@ -1118,6 +1122,33 @@ def run_stress_test_api(shipment_id: str, req: StressTestIn) -> dict[str, Any]:
             drug = _resolve_drug_for_batch(session, shipment_id, drug_name)
             eval_res = evaluate_drug_timeline(all_rows, drug)
             replace_excursion_segments(session, shipment_id, eval_res["highlighted_segments"])
+            cur_bs = get_batch_status(session, shipment_id) or bs
+            upsert_batch_status(
+                session,
+                {
+                    "batch_id": shipment_id,
+                    "drug_name": cur_bs["drug_name"],
+                    "packaging_tier": cur_bs["packaging_tier"],
+                    "tor_remaining_min": cur_bs["tor_remaining_min"],
+                    "rta_hours_mean": cur_bs["rta_hours_mean"],
+                    "rta_hours_low": cur_bs["rta_hours_low"],
+                    "rolling_mkt_c": cur_bs["rolling_mkt_c"],
+                    "status": cur_bs["status"],
+                    "release_lane": cur_bs["release_lane"],
+                    "lsfo_priority": cur_bs["lsfo_priority"],
+                    "max_gap_minutes": float(cur_bs.get("max_gap_minutes", 0.0)),
+                    "latest_packet_timestamp": cur_bs.get("latest_packet_timestamp"),
+                    "tor_budget_minutes": eval_res["tor_budget_minutes"],
+                    "tor_consumed_minutes": eval_res["tor_consumed_minutes"],
+                    "tor_clock_started_utc": eval_res["tor_clock_started_utc"],
+                    "projected_expiry_utc": eval_res["projected_expiry_utc"],
+                    "freeze_locked": eval_res["freeze_locked"],
+                    "ceiling_breached": eval_res["ceiling_breached"],
+                    "agitation_locked": eval_res["agitation_locked"],
+                    "tamper_flag_count": eval_res["tamper_flag_count"],
+                    "usability_verdict": eval_res["usability_verdict"],
+                },
+            )
         detail = _build_detail(session, shipment_id)
     publish_ws_sync({"type": "fleet_update", "batch_id": shipment_id, "event": f"stress_test:{canonical}"})
     return detail

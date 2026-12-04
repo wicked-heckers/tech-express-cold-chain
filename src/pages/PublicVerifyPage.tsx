@@ -58,8 +58,9 @@ export function PublicVerifyPage() {
       setError('Camera/QR image decoding is unavailable in this browser; please enter the Lot No. manually.');
       return;
     }
+    let bitmap: ImageBitmap | null = null;
     try {
-      const bitmap = await createImageBitmap(file);
+      bitmap = await createImageBitmap(file);
       const detector = new Detector({ formats: ['qr_code', 'code_128'] });
       const codes = await detector.detect(bitmap);
       const decoded = codes[0]?.rawValue?.trim();
@@ -71,6 +72,8 @@ export function PublicVerifyPage() {
       void runLookup(decoded);
     } catch {
       setError('Unable to decode QR image; please enter the Lot No. manually.');
+    } finally {
+      bitmap?.close();
     }
   }
 

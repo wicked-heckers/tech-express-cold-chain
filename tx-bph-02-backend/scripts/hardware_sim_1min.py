@@ -106,15 +106,19 @@ def build_packet_for_tick(
     event_ts = ts_utc
 
     scen = scenario.lower()
+    tor_step = tick_idx
+    kill_step = tick_idx
     if scen == "all_scenarios":
         if 3 <= tick_idx <= 6:
             scen = "benign_door_open"
         elif 8 <= tick_idx <= 12:
             scen = "tor_burn"
+            tor_step = tick_idx - 8
         elif 14 <= tick_idx <= 16:
             scen = "road_bump"
         elif 18 <= tick_idx <= 21:
             scen = "compressor_kill"
+            kill_step = tick_idx - 18
         elif 23 <= tick_idx <= 25:
             scen = "freeze_trap"
         elif tick_idx == 27:
@@ -128,13 +132,13 @@ def build_packet_for_tick(
         core_c = 5.4
         speed_kmh = 0.0
     elif scen == "tor_burn":
-        core_c = 14.5 + (tick_idx % 5) * 0.7
+        core_c = min(22.0, 11.8 + tor_step * 0.75)
         air_c = core_c + 2.2
         rear_c = core_c + 2.8
         link_type = "GSM_2G"
     elif scen == "compressor_kill":
         ct_amps = 0.0
-        core_c = 6.8 + (tick_idx % 6) * 0.85
+        core_c = min(14.5, 6.4 + kill_step * 0.75)
         air_c = core_c + 3.4
         rear_c = core_c + 2.9
     elif scen == "freeze_trap":
@@ -152,6 +156,7 @@ def build_packet_for_tick(
         event_ts = ts_utc - timedelta(minutes=18, seconds=30)
         core_c = 10.2
         air_c = 12.1
+        rear_c = 11.6
 
     return {
         "shipment_id": shipment_id,

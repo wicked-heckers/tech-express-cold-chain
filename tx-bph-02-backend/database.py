@@ -24,6 +24,7 @@ from sqlalchemy import (
     create_engine,
     delete,
     event,
+    func,
     inspect,
     select,
     text,
@@ -1382,13 +1383,15 @@ def get_batch_manifest(session: Session, batch_id: str) -> dict[str, Any] | None
 
 
 def find_manifests_by_lot_or_id(session: Session, query: str) -> list[dict[str, Any]]:
-    """Lookup shipments matching either exact batch_id, lot_number, or carton_qr_code."""
-    cleaned = query.strip()
+    """Lookup shipments matching either exact batch_id, lot_number, or carton_qr_code (case-insensitive)."""
+    cleaned_upper = query.strip().upper()
+    if not cleaned_upper:
+        return []
     rows = session.execute(
         select(batches_manifest).where(
-            (batches_manifest.c.batch_id == cleaned)
-            | (batches_manifest.c.lot_number == cleaned)
-            | (batches_manifest.c.carton_qr_code == cleaned)
+            (func.upper(batches_manifest.c.batch_id) == cleaned_upper)
+            | (func.upper(batches_manifest.c.lot_number) == cleaned_upper)
+            | (func.upper(batches_manifest.c.carton_qr_code) == cleaned_upper)
         )
     ).mappings().all()
     return [dict(r) for r in rows]
