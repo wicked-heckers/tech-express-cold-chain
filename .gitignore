@@ -1,3 +1,10 @@
+# Frontend Build & Dependencies
+node_modules/
+dist/
+dist-ssr/
+*.local
+.superpowers/
+
 # Environment & Secrets (never commit real API keys or DB passwords)
 .env
 .env.*
