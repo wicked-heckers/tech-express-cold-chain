@@ -121,7 +121,9 @@ def test_usp_mkt_trap_vs_hard_freeze_lockout() -> None:
 def test_five_regime_classifier_gps_speed_and_ode() -> None:
     assert classify_regime(9.0, 5.0, fan_amps=0.0, door_open=0, light_exposed=0) == "COMPRESSOR_KILL"
     assert classify_regime(15.5, 5.2, fan_amps=1.1, door_open=1, light_exposed=1) == "DOOR_OPEN_OPS"
-    assert classify_regime(13.0, 4.0, fan_amps=1.1, door_open=0, light_exposed=0) == "PROBE_GAMING"
+    assert classify_regime(17.0, 4.0, fan_amps=1.1, door_open=0, light_exposed=0) == "PROBE_GAMING"
+    assert classify_regime(13.0, 4.0, fan_amps=1.1, door_open=0, light_exposed=0) == "NOMINAL"
+    assert classify_regime(17.0, 4.0, fan_amps=1.1, door_open=0, light_exposed=1) == "LIGHT_TAMPER"
     assert classify_regime(5.0, 4.5, fan_amps=1.1, door_open=0, light_exposed=1) == "LIGHT_TAMPER"
     assert classify_regime(5.4, 4.6, fan_amps=1.15, door_open=0, light_exposed=0) == "NOMINAL"
 
@@ -1447,7 +1449,7 @@ def test_task021_idempotency_clock_skew_sentinels_and_tamper_hysteresis(isolated
                 "timestamp": "2026-04-22T14:00:00Z",
                 "air_temp": 3.0,
                 "core_temp": 4.0,
-                "rear_temp": 14.5,
+                "rear_temp": 16.0,
                 "fan_amps": 1.1,
                 "door_open": 0,
                 "light_exposed": 0,
@@ -1913,3 +1915,168 @@ def test_task027_pre_demo_verification_checklist(isolated_db: str) -> None:
         assert pdf.status_code == 200
         assert pdf.headers.get("X-Audit-SHA256")
         client.post("/api/system/replay-mode", json={"replayMode": False})
+
+
+def test_ai_ml_cqr_node2_adapter_and_bench_demo_mode(isolated_db: str) -> None:
+    import main
+    from main import app
+    from physics_rta import calibrate_thermal_conductance, project_rta_trajectory
+    from rule_engine import get_molecule_profile
+
+    main.bench_demo_mode = True
+
+    # 1. RK4 Trajectory projection & online thermal conductance calibration
+    rta_h, rta_min, urgency, traj = project_rta_trajectory(
+        air_temp=5.0,
+        core_temp=4.2,
+        t_amb_c=46.0,
+        solar_w_m2=880.0,
+        fan_amps=0.0,
+        door_open=0,
+        packaging_tier="EPS_STANDARD",
+    )
+    assert rta_h > 0.0
+    assert rta_min > 0.0
+    assert urgency in {"NOMINAL", "ELEVATED", "CRITICAL"}
+    assert len(traj) >= 2
+    assert traj[0]["t_min"] == 0.0
+
+    scaled = calibrate_thermal_conductance(4.5, 4.0, 6.0, 4.05, dt_sec=60.0, packaging_tier="EPS_STANDARD")
+    assert 0.6 <= scaled <= 1.6
+
+    # 2. Benign door-open suppression (< 120s) & <= 0.0C freeze boundary
+    assert (
+        classify_regime(
+            air_temp=12.5,
+            core_temp=4.5,
+            fan_amps=0.3,
+            door_open=1,
+            light_exposed=1,
+            packaging_tier="ACTIVE_REEFER",
+            door_open_duration_s=15.0,
+        )
+        == "BENIGN_INSPECTION_SUPPRESSED"
+    )
+    assert get_molecule_profile("INSULIN_GLARGINE").name == "Insulin Glargine"
+    freeze_status, freeze_alerts, _ = evaluate_batch_state(
+        batch_id="FREEZE-ZERO-02",
+        drug_name="TRASTUZUMAB",
+        packaging_tier="ACTIVE_REEFER",
+        core_temp=0.0,
+        air_temp=1.0,
+        regime_class="NOMINAL",
+        rta_hours_mean=12.0,
+        rta_hours_low=10.0,
+        rolling_mkt_c=4.0,
+        prev_state=None,
+    )
+    assert freeze_status["status"] == "QUARANTINED"
+    assert any(a["alert_type"] == "HARD_FREEZE_LOCKOUT" for a in freeze_alerts)
+
+    # 3. Node 2 /api/telemetry, /api/telemetry/batch, /api/demo/mode & CQR on /api/pre-dispatch/evaluate
+    with TestClient(app) as client:
+        r1 = client.post(
+            "/api/telemetry",
+            json={
+                "batch_id": "NODE2-MAIN-01",
+                "seq": 1,
+                "timestamp": "2026-04-22T14:00:00Z",
+                "air_temp": 5.0,
+                "core_temp": 4.2,
+                "fan_amps": 0.30,
+                "reed_closed": 1,
+                "lite_open": 0,
+            },
+        )
+        assert r1.status_code == 200
+        assert r1.json()["trigger_buzzer"] is False
+        assert len(r1.json()["pipeline_metrics"]["projected_trajectory"]) >= 2
+
+        r2 = client.post(
+            "/api/telemetry",
+            json={
+                "batch_id": "NODE2-MAIN-01",
+                "seq": 2,
+                "timestamp": "2026-04-22T14:02:00Z",
+                "air_temp": 6.5,
+                "core_temp": 4.4,
+                "fan_amps": 0.0,
+                "reed_closed": 1,
+                "lite": 0,
+            },
+        )
+        assert r2.status_code == 200
+        assert r2.json()["latest_telemetry"]["regime_class"] == "COMPRESSOR_KILL"
+        assert r2.json()["trigger_buzzer"] is True
+
+        r3 = client.post(
+            "/api/telemetry",
+            json={
+                "batch_id": "NODE2-MAIN-01",
+                "seq": 3,
+                "timestamp": "2026-04-22T14:02:10Z",
+                "air_temp": 14.0,
+                "core_temp": 4.5,
+                "fan_amps": 0.30,
+                "reed_closed": 1,
+                "lite_open": 1,
+            },
+        )
+        assert r3.status_code == 200
+        assert r3.json()["latest_telemetry"]["regime_class"] == "LIGHT_TAMPER"
+        assert r3.json()["trigger_buzzer"] is True
+
+        batch_res = client.post(
+            "/api/telemetry/batch",
+            json=[
+                {
+                    "batch_id": "NODE2-BATCH-03",
+                    "seq": 10,
+                    "timestamp": "2026-04-22T15:00:00Z",
+                    "air_temp": -1.5,
+                    "core_temp": -0.5,
+                    "fan_amps": 0.30,
+                    "reed_closed": 1,
+                    "lite_open": 0,
+                    "offline_buffered": True,
+                },
+                {
+                    "batch_id": "NODE2-BATCH-03",
+                    "seq": 11,
+                    "timestamp": "2026-04-22T15:01:00Z",
+                    "air_temp": 5.0,
+                    "core_temp": 4.5,
+                    "fan_amps": 0.30,
+                    "reed_closed": 1,
+                    "lite_open": 0,
+                    "offline_buffered": True,
+                },
+            ],
+        )
+        assert batch_res.status_code == 200
+        assert batch_res.json()["batch_status"]["status"] == "QUARANTINED"
+        assert batch_res.json()["trigger_buzzer"] is True
+
+        # Check CQR fields on /api/pre-dispatch/evaluate
+        client.post("/api/system/replay-mode", json={"replayMode": True})
+        eval_res = client.post(
+            "/api/pre-dispatch/evaluate",
+            json={
+                "biologicId": "trastuzumab",
+                "corridorId": "NH-16",
+                "packagingTier": "eps_conditioned_gel",
+                "departureWindow": "daytime",
+                "nablValid": True,
+            },
+        )
+        client.post("/api/system/replay-mode", json={"replayMode": False})
+        assert eval_res.status_code == 200
+        e_json = eval_res.json()
+        assert "conformalIntervalC" in e_json
+        assert len(e_json["conformalIntervalC"]) == 2
+        assert e_json["quantileP10C"] <= e_json["quantileP50C"] <= e_json["quantileP90C"]
+
+        mode_res = client.post("/api/demo/mode", json={"bench_demo_mode": False})
+        assert mode_res.status_code == 200
+        assert mode_res.json()["bench_demo_mode"] is False
+        client.post("/api/demo/mode", json={"bench_demo_mode": True})

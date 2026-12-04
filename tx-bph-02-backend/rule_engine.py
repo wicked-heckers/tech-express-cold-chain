@@ -615,7 +615,7 @@ def evaluate_batch_state(
     already_locked = prev_status == "QUARANTINED" or prev_lane == "QUARANTINE_LOCKOUT"
 
     sensor_fault = core_temp <= -50.0 or air_temp <= -50.0
-    if sensor_fault or core_temp < profile.freeze_limit_c or (already_locked and prev_lane == "QUARANTINE_LOCKOUT"):
+    if sensor_fault or core_temp <= profile.freeze_limit_c or (already_locked and prev_lane == "QUARANTINE_LOCKOUT"):
         status = "QUARANTINED"
         release_lane = "QUARANTINE_LOCKOUT"
         lsfo_priority = "HOLD_QUARANTINE"
@@ -636,7 +636,7 @@ def evaluate_batch_state(
                     f"probe_disconnected_fault core={core_temp:.1f}C air={air_temp:.1f}C",
                 )
             )
-        elif core_temp < profile.freeze_limit_c:
+        elif core_temp <= profile.freeze_limit_c:
             alerts_to_resolve.append("TOR_EXCURSION_ACTIVE")
             alerts_to_resolve.append("LOW_RTA_RESCUE")
             alerts_to_create.append(
@@ -658,7 +658,7 @@ def evaluate_batch_state(
     else:
         # Check TOR excursion (core_temp > 8.0C)
         if core_temp > profile.max_temp_c:
-            tor_remaining = max(0.0, tor_remaining - max(dt_min, 0.05))
+            tor_remaining = max(0.0, tor_remaining - max(dt_min, 1.0 / 60.0))
             if core_temp > profile.max_tor_temp_c or tor_remaining <= 0.0:
                 status = "QUARANTINED"
                 release_lane = "QUARANTINE_LOCKOUT"

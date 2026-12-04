@@ -54,8 +54,46 @@ def generate_nh16_shadow_pilot_data(n_samples: int = 500, seed: int = 42) -> tup
     return X, delay_hours, aging
 
 
+def generate_cqr_arrival_residual_data(
+    n_samples: int = 2000, seed: int = 42
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Generate physics-perturbed Odisha freight trips for LightGBM P10/P50/P90
+    quantile regression & Split Conformal Quantile Regression (CQR).
+    Features:
+      [t_amb_c, humidity_pct, duration_hours, idling_factor, packaging_code]
+    Target:
+      delta_t_resid_c = T_actual_arrival - T_ODE_arrival (Celsius)
+    """
+    rng = np.random.default_rng(seed)
+
+    t_amb = rng.uniform(25.0, 48.0, size=n_samples)
+    humidity = rng.uniform(30.0, 95.0, size=n_samples)
+    duration = rng.uniform(1.0, 12.0, size=n_samples)
+    idling = rng.uniform(0.0, 1.0, size=n_samples)
+    pkg_code = rng.choice([0.0, 1.0, 2.0], size=n_samples, p=[0.4, 0.35, 0.25])
+
+    X = np.column_stack([t_amb, humidity, duration, idling, pkg_code])
+
+    heat_excess = np.maximum(0.0, t_amb - 34.0) * 0.14
+    humidity_latent = np.maximum(0.0, humidity - 55.0) * 0.025
+    idling_heat = idling * 0.95
+    pkg_attenuation = np.where(pkg_code == 0.0, 1.25, np.where(pkg_code == 1.0, 0.35, 0.25))
+    heteroscedastic_noise = rng.normal(
+        0.0,
+        0.35 + 0.04 * heat_excess + 0.08 * duration * (pkg_code == 0.0),
+        size=n_samples,
+    )
+
+    delta_t_resid = (
+        (heat_excess + humidity_latent + idling_heat) * (duration / 6.0) * pkg_attenuation
+        + heteroscedastic_noise
+    )
+    return X, delta_t_resid
+
+
 def train_and_freeze() -> str:
-    """Train LightGBM models offline, freeze to joblib, and write SHA-256 manifest."""
+    """Train LightGBM models offline, calibrate Split CQR, freeze to joblib, and write SHA-256 manifest."""
     MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
     X, y_delay, y_aging = generate_nh16_shadow_pilot_data(n_samples=600, seed=42)
 
@@ -77,9 +115,37 @@ def train_and_freeze() -> str:
     )
     aging_model.fit(X, y_aging)
 
+    # Layer 2 & 3: LightGBM Quantile (P10/P50/P90) + Split CQR calibration (alpha = 0.10)
+    X_cqr, y_resid = generate_cqr_arrival_residual_data(n_samples=2000, seed=42)
+    split_idx = 1500
+    X_train, X_cal = X_cqr[:split_idx], X_cqr[split_idx:]
+    y_train, y_cal = y_resid[:split_idx], y_resid[split_idx:]
+
+    quantile_models: dict[str, lgb.LGBMRegressor] = {}
+    for q, key in [(0.10, "q10_model"), (0.50, "q50_model"), (0.90, "q90_model")]:
+        qm = lgb.LGBMRegressor(
+            objective="quantile",
+            alpha=q,
+            n_estimators=80,
+            max_depth=4,
+            learning_rate=0.07,
+            random_state=42,
+            verbose=-1,
+        )
+        qm.fit(X_train, y_train)
+        quantile_models[key] = qm
+
+    pred_q10 = quantile_models["q10_model"].predict(X_cal)
+    pred_q90 = quantile_models["q90_model"].predict(X_cal)
+    nonconformity_scores = np.maximum(pred_q10 - y_cal, y_cal - pred_q90)
+    alpha_cqr = 0.10
+    n_cal = len(nonconformity_scores)
+    q_level = min(1.0, (1.0 - alpha_cqr) * (1.0 + 1.0 / n_cal))
+    cqr_q_hat = round(float(np.quantile(nonconformity_scores, q_level)), 4)
+
     artifact = {
-        "version": "1.0.0",
-        "training_corpus": "90-day synthetic NH-16 shadow-pilot",
+        "version": "2.0.0",
+        "training_corpus": "90-day synthetic NH-16 shadow-pilot + 2000 Odisha CQR trips",
         "feature_names": [
             "t_amb_c",
             "solar_w_m2",
@@ -90,8 +156,20 @@ def train_and_freeze() -> str:
             "door_open",
             "packaging_code",
         ],
+        "cqr_feature_names": [
+            "t_amb_c",
+            "humidity_pct",
+            "duration_hours",
+            "idling_factor",
+            "packaging_code",
+        ],
         "delay_model": delay_model,
         "aging_model": aging_model,
+        "q10_model": quantile_models["q10_model"],
+        "q50_model": quantile_models["q50_model"],
+        "q90_model": quantile_models["q90_model"],
+        "cqr_alpha": alpha_cqr,
+        "cqr_q_hat": cqr_q_hat,
     }
     joblib.dump(artifact, MODEL_PATH)
 
@@ -100,7 +178,7 @@ def train_and_freeze() -> str:
         json.dumps({"filename": MODEL_PATH.name, "sha256": digest}, indent=2),
         encoding="utf-8",
     )
-    print(f"Froze {MODEL_PATH} (SHA-256: {digest})")
+    print(f"Froze {MODEL_PATH} (SHA-256: {digest}, CQR q_hat: {cqr_q_hat})")
     return digest
 
 

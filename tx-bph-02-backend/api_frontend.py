@@ -547,6 +547,22 @@ async def evaluate_pre_dispatch_api(req: PreDispatchEvalIn) -> dict[str, Any]:
         else (f"IMD Heat Advisory ({peak_amb_c:.1f}°C): {req.corridorId}" if peak_amb_c >= 38.0 else None)
     )
     _ = profile
+    # Layer 2/3 LightGBM P10/P50/P90 + Split CQR arrival temperature interval
+    target_min = float(corridor["baseline_h"]) * 60.0
+    ode_arrival_c = phys_res.projected_trajectory[-1]["core_temp_c"] if phys_res.projected_trajectory else 4.2
+    for pt in phys_res.projected_trajectory:
+        if pt["t_min"] >= target_min:
+            ode_arrival_c = pt["core_temp_c"]
+            break
+    cqr_res = ml_predictor.predict_pre_dispatch_cqr(
+        t_amb_c=peak_amb_c,
+        humidity_pct=70.0,
+        duration_hours=float(corridor["baseline_h"]),
+        idling_factor=0.5 if req.departureWindow == "daytime" else 0.15,
+        packaging_tier=pkg_backend,
+        baseline_ode_core_c=ode_arrival_c,
+        spoilage_limit_c=profile.max_temp_c,
+    )
     return {
         "key": f"{req.biologicId}|{req.corridorId}|{req.packagingTier}|{req.departureWindow}|{'valid' if req.nablValid else 'expired'}",
         "cleared": cleared,
@@ -566,6 +582,13 @@ async def evaluate_pre_dispatch_api(req: PreDispatchEvalIn) -> dict[str, Any]:
             "corridorLabel": corridor["label"],
         },
         "holdoverComparison": holdover_rows,
+        "quantileP10C": cqr_res.p10_c,
+        "quantileP50C": cqr_res.p50_c,
+        "quantileP90C": cqr_res.p90_c,
+        "cqrQHat": cqr_res.cqr_q_hat,
+        "conformalIntervalC": [cqr_res.cqr_lower_c, cqr_res.cqr_upper_c],
+        "cqrDecision": cqr_res.decision,
+        "cqrMitigations": list(cqr_res.mitigations),
     }
 
 
