@@ -23,12 +23,13 @@ import type {
 } from '../api/types';
 import { HoldoverBarChart } from '../components/charts/HoldoverBarChart';
 import { useAppState } from '../context/AppStateContext';
+import { RoutePreviewMap } from '../components/map/RoutePreviewMap';
 import { BIOLOGIC_LIST, resolveBiologicProfileSafe } from '../data/biologics';
 import { CORRIDOR_METADATA } from '../data/corridors';
 import { cn } from '../lib/cn';
 
 interface CorridorOption {
-  id: CorridorId;
+  id: CorridorId | 'CUSTOM';
   label: string;
 }
 
@@ -42,6 +43,7 @@ const CORRIDOR_OPTIONS: readonly CorridorOption[] = [
   { id: 'NH-16', label: 'NH-16: Kolkata → Berhampur' },
   { id: 'NH-19', label: 'NH-19: Kolkata → Patna / Ranchi' },
   { id: 'NH-12-27', label: 'NH-12/NH-27: Kolkata → Siliguri → Guwahati' },
+  { id: 'CUSTOM', label: 'Custom Route (Any Origin → Destination)' },
 ];
 
 const PACKAGING_TIER_OPTIONS: readonly PackagingTierOption[] = [
@@ -93,7 +95,11 @@ export function PreDispatchGatePage() {
   const { mode, dispatchNewShipment, showToast } = useAppState();
 
   const [biologicId, setBiologicId] = useState<BiologicId>('trastuzumab');
-  const [corridorId, setCorridorId] = useState<CorridorId>('NH-16');
+  const [corridorId, setCorridorId] = useState<CorridorId | 'CUSTOM'>('NH-16');
+  const [originInput, setOriginInput] = useState<string>('Mumbai');
+  const [destinationInput, setDestinationInput] = useState<string>('Pune');
+  const [appliedOrigin, setAppliedOrigin] = useState<string>('Mumbai');
+  const [appliedDestination, setAppliedDestination] = useState<string>('Pune');
   const [packagingTier, setPackagingTier] = useState<PackagingTierId>(
     'eps_conditioned_gel',
   );
@@ -140,6 +146,12 @@ export function PreDispatchGatePage() {
       packagingTier,
       departureWindow,
       nablValid,
+      ...(corridorId === 'CUSTOM'
+        ? {
+            originName: appliedOrigin.trim() || 'Mumbai',
+            destinationName: appliedDestination.trim() || 'Pune',
+          }
+        : {}),
     })
       .then((nextEvaluation) => {
         if (evalSeqRef.current === seq) {
@@ -161,10 +173,20 @@ export function PreDispatchGatePage() {
           setIsEvaluating(false);
         }
       });
-  }, [biologicId, corridorId, packagingTier, departureWindow, nablValid, mode]);
+  }, [
+    biologicId,
+    corridorId,
+    appliedOrigin,
+    appliedDestination,
+    packagingTier,
+    departureWindow,
+    nablValid,
+    mode,
+  ]);
 
   const selectedBiologic = resolveBiologicProfileSafe(biologicId);
-  const selectedCorridor = CORRIDOR_METADATA[corridorId];
+  const selectedCorridor =
+    CORRIDOR_METADATA[corridorId === 'CUSTOM' ? 'NH-16' : corridorId];
   const requiredHours = evaluation.rttHighHours + evaluation.bufferHours;
   const nablLockActive = !nablValid || evaluation.nablLockActive;
   const isCleared = evaluation.cleared && !nablLockActive;
@@ -189,10 +211,16 @@ export function PreDispatchGatePage() {
     try {
       const created = await dispatchNewShipment({
         biologicId,
-        corridorId,
+        corridorId: corridorId === 'CUSTOM' ? 'NH-16' : corridorId,
         packagingTier,
         departureWindow,
         nablValid,
+        ...(corridorId === 'CUSTOM'
+          ? {
+              origin: evaluation.origin ?? appliedOrigin,
+              destination: evaluation.destination ?? appliedDestination,
+            }
+          : {}),
         sensorIds: selectedSensorId ? [selectedSensorId] : undefined,
       });
       showToast(
@@ -387,7 +415,7 @@ export function PreDispatchGatePage() {
               id="corridor-select"
               value={corridorId}
               onChange={(event) =>
-                setCorridorId(event.target.value as CorridorId)
+                setCorridorId(event.target.value as CorridorId | 'CUSTOM')
               }
               className="w-full rounded-xl border-2 border-slate-300 bg-white px-4 py-3.5 text-sm font-semibold text-slate-900 shadow-sm transition-all hover:border-emerald-500 focus:border-emerald-600 focus:outline-none focus:ring-4 focus:ring-emerald-500/20"
             >
@@ -397,15 +425,64 @@ export function PreDispatchGatePage() {
                 </option>
               ))}
             </select>
-            <div className="rounded-lg bg-gradient-to-r from-blue-50 to-indigo-50 border-2 border-blue-200 px-3 py-2.5 shadow-sm">
-              <p className="text-xs text-blue-900 font-medium leading-relaxed">
-                <span className="font-black">{selectedCorridor.routeName}</span>
-                <span className="mx-2">•</span>
-                <span className="tabular-telemetry">Baseline {selectedCorridor.baselineTransitHours.toFixed(1)}h</span>
-                <span className="mx-2">•</span>
-                <span className="tabular-telemetry font-bold">P95 {selectedCorridor.rttHighHours.toFixed(1)}h</span>
-              </p>
-            </div>
+            {corridorId === 'CUSTOM' ? (
+              <div className="space-y-2.5 rounded-xl border-2 border-sky-200 bg-sky-50/70 p-3">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="custom-origin-input"
+                      className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-slate-700"
+                    >
+                      Source City
+                    </label>
+                    <input
+                      id="custom-origin-input"
+                      type="text"
+                      value={originInput}
+                      onChange={(e) => setOriginInput(e.target.value)}
+                      placeholder="e.g., Mumbai, Delhi, London"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-sky-600 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="custom-dest-input"
+                      className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-slate-700"
+                    >
+                      Destination City
+                    </label>
+                    <input
+                      id="custom-dest-input"
+                      type="text"
+                      value={destinationInput}
+                      onChange={(e) => setDestinationInput(e.target.value)}
+                      placeholder="e.g., Pune, Jaipur, Manchester"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-sky-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAppliedOrigin(originInput);
+                    setAppliedDestination(destinationInput);
+                  }}
+                  className="w-full rounded-lg bg-sky-700 px-3 py-2 text-xs font-black uppercase tracking-wider text-white transition hover:bg-sky-800"
+                >
+                  Calculate Route &amp; Live Weather
+                </button>
+              </div>
+            ) : (
+              <div className="rounded-lg bg-gradient-to-r from-blue-50 to-indigo-50 border-2 border-blue-200 px-3 py-2.5 shadow-sm">
+                <p className="text-xs text-blue-900 font-medium leading-relaxed">
+                  <span className="font-black">{selectedCorridor.routeName}</span>
+                  <span className="mx-2">•</span>
+                  <span className="tabular-telemetry">Baseline {selectedCorridor.baselineTransitHours.toFixed(1)}h</span>
+                  <span className="mx-2">•</span>
+                  <span className="tabular-telemetry font-bold">P95 {selectedCorridor.rttHighHours.toFixed(1)}h</span>
+                </p>
+              </div>
+            )}
           </div>
 
           {/* 3. Packaging Tier */}
@@ -569,6 +646,18 @@ export function PreDispatchGatePage() {
           className="xl:col-span-7 space-y-5"
         >
           {/* 1. Live Route Weather Strip - Modernized */}
+          {evaluation.routeGeometry && evaluation.originCoords && evaluation.destCoords && (
+            <RoutePreviewMap
+              originLabel={evaluation.origin ?? appliedOrigin}
+              destinationLabel={evaluation.destination ?? appliedDestination}
+              originCoords={evaluation.originCoords}
+              destCoords={evaluation.destCoords}
+              routeGeometry={evaluation.routeGeometry}
+              routeDistanceKm={evaluation.routeDistanceKm}
+              routingSource={evaluation.routingSource}
+            />
+          )}
+
           <div className="relative overflow-hidden rounded-2xl border-2 border-slate-200 bg-gradient-to-br from-white via-orange-50/30 to-red-50/30 shadow-lg animate-rise stagger-2">
             {/* Decorative background */}
             <div className="absolute top-0 right-0 w-64 h-64 bg-gradient-to-br from-orange-200/20 to-red-200/20 rounded-full blur-3xl -translate-y-20 translate-x-20" />

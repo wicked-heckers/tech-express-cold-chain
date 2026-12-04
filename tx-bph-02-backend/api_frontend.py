@@ -742,7 +742,7 @@ def get_unit_economics_api() -> dict[str, Any]:
 @router.post("/pre-dispatch/evaluate")
 async def evaluate_pre_dispatch_api(req: PreDispatchEvalIn) -> dict[str, Any]:
     import httpx
-    from main import _fetch_nh16_weather, _fetch_route_eta, aci_engine, get_replay_mode, ml_predictor, redis_store
+    from main import _fetch_nh16_weather, _fetch_route_with_geometry, aci_engine, get_replay_mode, ml_predictor, redis_store
 
     profile = get_molecule_profile(req.biologicId)
     corridor = _CORRIDORS.get(req.corridorId, _CORRIDORS["NH-16"])
@@ -773,10 +773,10 @@ async def evaluate_pre_dispatch_api(req: PreDispatchEvalIn) -> dict[str, Any]:
         req.originName or req.destinationName or req.originCoords or req.destCoords or req.corridorId == "CUSTOM"
     )
     if is_custom_route:
-        (orig_weather, _), (weather_data, weather_source), (base_transit_h, dist_km, routing_source) = await asyncio.gather(
+        (orig_weather, _), (weather_data, weather_source), (base_transit_h, dist_km, routing_source, route_geom) = await asyncio.gather(
             _fetch_nh16_weather(orig_lat, orig_lon),
             _fetch_nh16_weather(dest_lat, dest_lon),
-            _fetch_route_eta(orig_lat, orig_lon, dest_lat, dest_lon),
+            _fetch_route_with_geometry(orig_lat, orig_lon, dest_lat, dest_lon),
         )
         orig_t, orig_s = weather_service.extract_window_peaks(orig_weather, req.departureWindow)
         dest_t, dest_s = weather_service.extract_window_peaks(weather_data, req.departureWindow)
@@ -787,9 +787,9 @@ async def evaluate_pre_dispatch_api(req: PreDispatchEvalIn) -> dict[str, Any]:
             weather_service.extract_peak_humidity(weather_data),
         )
     else:
-        (weather_data, weather_source), (base_transit_h, dist_km, routing_source) = await asyncio.gather(
+        (weather_data, weather_source), (base_transit_h, dist_km, routing_source, route_geom) = await asyncio.gather(
             _fetch_nh16_weather(dest_lat, dest_lon),
-            _fetch_route_eta(orig_lat, orig_lon, dest_lat, dest_lon),
+            _fetch_route_with_geometry(orig_lat, orig_lon, dest_lat, dest_lon),
         )
         peak_amb_c, peak_solar = weather_service.extract_window_peaks(weather_data, req.departureWindow)
         peak_humidity = weather_service.extract_peak_humidity(weather_data)
@@ -908,6 +908,9 @@ async def evaluate_pre_dispatch_api(req: PreDispatchEvalIn) -> dict[str, Any]:
         "origin": orig_label,
         "destination": dest_label,
         "routeDistanceKm": dist_km,
+        "originCoords": [orig_lon, orig_lat],
+        "destCoords": [dest_lon, dest_lat],
+        "routeGeometry": route_geom,
         "weather": {
             "peakAmbientC": peak_amb_c,
             "shortwaveIrradianceWm2": peak_solar,

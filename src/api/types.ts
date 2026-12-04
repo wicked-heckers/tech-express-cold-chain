@@ -94,10 +94,12 @@ export interface ShipmentSummary {
 /** Input payload for T-24h pre-dispatch clearance evaluation. */
 export interface PreDispatchRequest {
   biologicId: BiologicId;
-  corridorId: CorridorId;
+  corridorId: CorridorId | 'CUSTOM';
   packagingTier: PackagingTierId;
   departureWindow: DepartureWindow;
   nablValid: boolean;
+  originName?: string;
+  destinationName?: string;
 }
 
 /** Comparison row contrasting ISTA 7D (35°C) vs. Eastern India van (52°C) holdover. */
@@ -131,6 +133,14 @@ export interface PreDispatchEvaluation {
   weather: RouteWeatherSummary;
   weatherSource?: string;
   routingSource?: string;
+  origin?: string;
+  destination?: string;
+  routeDistanceKm?: number;
+  originCoords?: [number, number];
+  destCoords?: [number, number];
+  routeGeometry?: [number, number][];
+  conformalIntervalC?: [number, number];
+  cqrDecision?: string;
   holdoverComparison: HoldoverComparisonRow[];
 }
 

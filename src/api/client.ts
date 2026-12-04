@@ -266,9 +266,11 @@ function buildDeterministicPreDispatch(
   const key = buildPreDispatchKey(body);
   const template = cloneData(
     replaySnapshots.preDispatch.default ??
-      Object.values(replaySnapshots.preDispatch)[0],
+    Object.values(replaySnapshots.preDispatch)[0],
   );
-  const corridor = CORRIDOR_METADATA[body.corridorId];
+  const safeCorridorId: CorridorId =
+    body.corridorId === 'CUSTOM' ? 'NH-16' : body.corridorId;
+  const corridor = CORRIDOR_METADATA[safeCorridorId];
   const matchedTier = template.holdoverComparison.find(
     (row) => row.tierId === body.packagingTier,
   );
@@ -293,8 +295,8 @@ function buildDeterministicPreDispatch(
     nablLockActive: false,
     weather: {
       peakAmbientC: corridor.peakAmbientC,
-      shortwaveIrradianceWm2: CORRIDOR_IRRADIANCE_WM2[body.corridorId],
-      imdAlertFlag: CORRIDOR_IMD_ALERT[body.corridorId],
+      shortwaveIrradianceWm2: CORRIDOR_IRRADIANCE_WM2[safeCorridorId],
+      imdAlertFlag: CORRIDOR_IMD_ALERT[safeCorridorId],
       corridorLabel: corridor.label,
     },
     holdoverComparison: template.holdoverComparison,
@@ -346,7 +348,7 @@ function synthesizeShipmentDetailFromSummary(
   const templateId = CORRIDOR_TEMPLATE_ID[summary.corridorId];
   const template = cloneData(
     replaySnapshots.shipmentDetails[templateId] ??
-      Object.values(replaySnapshots.shipmentDetails)[0],
+    Object.values(replaySnapshots.shipmentDetails)[0],
   );
   const nominalSeriesSource =
     summary.status === 'SAFE' && template.summary.status !== 'SAFE'
@@ -425,7 +427,9 @@ function createReplayShipment(body: CreateShipmentRequest): ShipmentDetail {
   const corridorSlug = body.corridorId.replace(/-/g, '');
   const id = `SHP-${corridorSlug}-${suffix}`;
   const biologic = getBiologicProfile(body.biologicId);
-  const corridor = CORRIDOR_METADATA[body.corridorId];
+  const safeCorridorId: CorridorId =
+    body.corridorId === 'CUSTOM' ? 'NH-16' : body.corridorId;
+  const corridor = CORRIDOR_METADATA[safeCorridorId];
   const evaluation = evaluatePreDispatchReplay(body);
 
   const status: ShipmentStatus = !body.nablValid
@@ -439,7 +443,7 @@ function createReplayShipment(body: CreateShipmentRequest): ShipmentDetail {
     lotId: `LOT-${body.biologicId.slice(0, 3).toUpperCase()}-2026-${suffix}`,
     biologicId: body.biologicId,
     biologicName: biologic.name,
-    corridorId: body.corridorId,
+    corridorId: safeCorridorId,
     corridorLabel: corridor.label,
     origin: body.origin?.trim() || 'Kolkata Central Pharma CFA',
     destination:
@@ -456,7 +460,7 @@ function createReplayShipment(body: CreateShipmentRequest): ShipmentDetail {
     torRemainingPct: 100,
     freezeLocked: false,
     tamperAlert: !body.nablValid,
-    coordinates: CORRIDOR_COORDINATES[body.corridorId],
+    coordinates: CORRIDOR_COORDINATES[safeCorridorId],
     etaLabel: `ETA ${corridor.baselineTransitHours.toFixed(1)}h (Dispatched)`,
     nablCertId: `NABL-TC-${6600 + createdShipmentSeq}-KOL`,
     nablExpiry: body.nablValid ? '2027-06-30' : '2025-12-31',
@@ -517,7 +521,7 @@ function mergeStressTestReplay(
   merged.summary.status = hardFreezeLockout
     ? 'LOCKED'
     : merged.opsBanner?.severity === 'crimson' ||
-        merged.opsBanner?.severity === 'amber'
+      merged.opsBanner?.severity === 'amber'
       ? 'WARNING'
       : 'SAFE';
 
@@ -730,7 +734,7 @@ export function downloadAuditPdf(id: string): Promise<AuditPdfDownload> {
       url: '/sample_alcoa_report.pdf',
       filename,
       auditSha256: null,
-      revoke: () => {},
+      revoke: () => { },
     }),
   );
 }
