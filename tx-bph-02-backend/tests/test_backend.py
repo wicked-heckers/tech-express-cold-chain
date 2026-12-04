@@ -39,6 +39,7 @@ def isolated_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     main.redis_store._sync_client = None
     main.redis_store._async_client = None
     main.redis_store.available = False
+    main.set_replay_mode(None)
     weather_service.clear_weather_cache()
     monkeypatch.setattr(
         "weather_service._fetch_open_meteo_sync_http",
@@ -1302,3 +1303,613 @@ def test_task019_real_weather_cache_and_live_frontend_eval(
         assert tel.status_code == 200
         # sol-air at 33.2C/710W or 31.4C/640W != hardcoded 38.0C/750W (60.16C)
         assert tel.json()["pipeline_metrics"]["t_sol_air_c"] != 60.16
+
+
+def test_task020_rk4_passive_vs_active_and_counterfactual() -> None:
+    from physics_rta import (
+        compute_physics_residual,
+        compute_sol_air_temp,
+        compute_van_cabin_temp,
+        run_stage1_physics,
+        solve_rta_two_node_ode,
+    )
+
+    # 1. Active reefer roof sol-air (~45C + 0.45*950/20 = 66.38C) vs non-AC van cabin (46C + 6C = 52C)
+    assert abs(compute_sol_air_temp(45.0, 950.0) - 66.375) < 0.1
+    assert abs(compute_van_cabin_temp(46.0, 950.0) - 52.0) < 0.1
+
+    # 2. Mode 1 passive enthalpy model differentiates EPS_GEL vs VIP_PCM at peak heat
+    rta_eps = solve_rta_two_node_ode(4.5, 4.2, t_amb_c=46.0, solar_w_m2=950.0, fan_amps=0.0, door_open=0, packaging_tier="EPS_GEL")
+    rta_vip = solve_rta_two_node_ode(4.5, 4.2, t_amb_c=46.0, solar_w_m2=950.0, fan_amps=0.0, door_open=0, packaging_tier="VIP_PCM")
+    assert rta_vip > rta_eps * 2.5
+
+    # 3. Dual output on ACTIVE_REEFER: nominal vs compressor-off counterfactual rescue window (~3-8h)
+    phys = run_stage1_physics(
+        air_temp=4.5,
+        core_temp=4.2,
+        fan_amps=1.2,
+        door_open=0,
+        light_exposed=0,
+        t_amb_c=45.0,
+        solar_w_m2=950.0,
+        packaging_tier="ACTIVE_REEFER",
+    )
+    assert phys.rta_hours_mean >= 48.0
+    assert 2.0 <= phys.rta_counterfactual_hours <= 8.5
+    assert phys.rta_counterfactual_hours < phys.rta_hours_mean
+
+    # 4. Physics residual r(t) = (dT_air/dt)_obs - (dT_air/dt)_model spikes on compressor kill
+    res_kill = compute_physics_residual(
+        prev_air_temp=5.0,
+        air_temp=7.0,
+        dt_hours=10.0 / 60.0,
+        core_temp=4.5,
+        t_amb_c=42.0,
+        solar_w_m2=800.0,
+        fan_amps=1.2,
+        door_open=0,
+        packaging_tier="ACTIVE_REEFER",
+    )
+    assert res_kill > 8.0
+
+
+def test_task021_idempotency_clock_skew_sentinels_and_tamper_hysteresis(isolated_db: str) -> None:
+    from main import app
+
+    with TestClient(app) as client:
+        # 1. Idempotency deduplication: sending same packet twice with idempotency_key ignores duplicate & preserves TOR
+        pkt_payload = {
+            "batch_id": "IDEMP-01",
+            "device_id": "GW-01",
+            "idempotency_key": "IDEMP-01:GW-01:1776868200000",
+            "timestamp": "2026-04-22T14:30:00Z",
+            "air_temp": 10.5,
+            "core_temp": 9.2,  # within Adalimumab 25C TOR -> consumes TOR on first, NOT second
+            "fan_amps": 1.15,
+            "door_open": 0,
+            "light_exposed": 0,
+            "lat": 20.4625,
+            "lon": 85.8830,
+            "drug_name": "Adalimumab",
+        }
+        r1 = client.post("/telemetry", json=pkt_payload)
+        assert r1.status_code == 200
+        assert r1.json().get("duplicate_ignored", False) is False
+        tor_after_first = r1.json()["batch_status"]["tor_remaining_min"]
+
+        r2 = client.post("/telemetry", json=pkt_payload)
+        assert r2.status_code == 200
+        assert r2.json()["duplicate_ignored"] is True
+        assert r2.json()["batch_status"]["tor_remaining_min"] == tor_after_first
+
+        # 2. RTC 1970 epoch reset -> preserves raw timestamp in telemetry, sets clock_skew_flag=True, uses server UTC
+        skew = client.post(
+            "/telemetry",
+            json={
+                "batch_id": "SKEW-01",
+                "timestamp": "1970-01-01T00:00:05Z",
+                "air_temp": 5.0,
+                "core_temp": 4.5,
+                "fan_amps": 1.15,
+                "door_open": 0,
+                "light_exposed": 0,
+                "lat": 20.4625,
+                "lon": 85.8830,
+            },
+        )
+        assert skew.status_code == 200
+        assert skew.json()["latest_telemetry"]["clock_skew_flag"] is True
+        assert skew.json()["latest_telemetry"]["device_ts_raw"] == "1970-01-01T00:00:05Z"
+        assert not skew.json()["batch_status"]["latest_packet_timestamp"].startswith("1970-")
+
+        # 3. DS18B20 85.0C power-on reset spike after 4.5C reading -> filtered (no false QUARANTINE)
+        ok_pt = client.post(
+            "/telemetry",
+            json={
+                "batch_id": "GLITCH-85",
+                "timestamp": "2026-04-22T14:00:00Z",
+                "air_temp": 5.0,
+                "core_temp": 4.5,
+                "fan_amps": 1.15,
+                "door_open": 0,
+                "light_exposed": 0,
+                "lat": 20.4625,
+                "lon": 85.8830,
+                "drug_name": "Trastuzumab",
+            },
+        )
+        assert ok_pt.status_code == 200
+        spike = client.post(
+            "/telemetry",
+            json={
+                "batch_id": "GLITCH-85",
+                "timestamp": "2026-04-22T14:02:00Z",
+                "air_temp": 5.2,
+                "core_temp": 85.0,
+                "fan_amps": 1.15,
+                "door_open": 0,
+                "light_exposed": 0,
+                "lat": 20.4625,
+                "lon": 85.8830,
+                "drug_name": "Trastuzumab",
+            },
+        )
+        assert spike.status_code == 200
+        assert spike.json()["latest_telemetry"]["is_valid_reading"] is False
+        assert spike.json()["latest_telemetry"]["regime_class"] == "SENSOR_FAULT_FILTERED"
+        assert spike.json()["batch_status"]["status"] != "QUARANTINED"
+
+        # 4. 3-zone rear_temp spatial gradient (> 8C vs evap air) & MECHANICAL_COP_FAULT (>18A) + shock_g
+        pg3 = client.post(
+            "/telemetry",
+            json={
+                "batch_id": "ZONE3-01",
+                "timestamp": "2026-04-22T14:00:00Z",
+                "air_temp": 3.0,
+                "core_temp": 4.0,
+                "rear_temp": 14.5,
+                "fan_amps": 1.1,
+                "door_open": 0,
+                "light_exposed": 0,
+                "lat": 20.4625,
+                "lon": 85.8830,
+            },
+        )
+        assert pg3.status_code == 200
+        assert pg3.json()["latest_telemetry"]["regime_class"] == "PROBE_GAMING"
+
+        # MECHANICAL_COP_FAULT: fan_amps > 18A with thermal drift
+        client.post(
+            "/telemetry",
+            json={
+                "batch_id": "COP-01",
+                "timestamp": "2026-04-22T14:00:00Z",
+                "air_temp": 5.0,
+                "core_temp": 4.5,
+                "fan_amps": 10.0,
+                "door_open": 0,
+                "light_exposed": 0,
+                "lat": 20.4625,
+                "lon": 85.8830,
+            },
+        )
+        cop2 = client.post(
+            "/telemetry",
+            json={
+                "batch_id": "COP-01",
+                "timestamp": "2026-04-22T14:10:00Z",
+                "air_temp": 8.0,
+                "core_temp": 5.0,
+                "fan_amps": 21.5,
+                "door_open": 0,
+                "light_exposed": 0,
+                "lat": 20.4625,
+                "lon": 85.8830,
+            },
+        )
+        assert cop2.status_code == 200
+        assert cop2.json()["latest_telemetry"]["regime_class"] == "MECHANICAL_COP_FAULT"
+        assert any(a["alert_type"] == "MECHANICAL_COP_FAULT" for a in cop2.json()["active_alerts"])
+
+
+def test_task022_immutable_trigger_nabl_lock_arrival_disposition_and_lsfo(isolated_db: str) -> None:
+    from sqlalchemy import update
+    from database import get_engine, install_immutability_trigger, telemetry_logs
+    from main import app
+    from rule_engine import compute_dynamic_lsfo, evaluate_arrival_disposition
+
+    # 1. Fail-closed 7-invariant arrival disposition
+    ok_disp = evaluate_arrival_disposition(
+        freeze_locked=False,
+        tor_consumed_min=0.0,
+        tamper_flag_count=0,
+        max_gap_minutes=5.0,
+        nabl_valid=True,
+        chain_valid=True,
+        non_thermal_excursions=0,
+    )
+    assert ok_disp["disposition_lane"] == "DELIVERED_ZERO_TOUCH"
+    assert ok_disp["eligible_zero_touch"] is True
+
+    gap_fail = evaluate_arrival_disposition(
+        freeze_locked=False,
+        tor_consumed_min=0.0,
+        tamper_flag_count=0,
+        max_gap_minutes=45.0,  # > 15m unexplained silence
+        nabl_valid=True,
+        chain_valid=True,
+        non_thermal_excursions=0,
+    )
+    assert gap_fail["disposition_lane"] == "QUARANTINE_HOLD"
+    assert "COMM_GAP_EXCEEDED" in gap_fail["blocking_reasons"]
+
+    # 2. Dynamic LSFO boundary: forbidden on frozen lot; LSFO_PRIORITY_HIGH when <75% budget remains
+    assert compute_dynamic_lsfo(freeze_locked=True, tor_consumed_min=10.0, tor_budget_min=1440.0)["lsfo_eligible"] is False
+    lsfo_high = compute_dynamic_lsfo(freeze_locked=False, tor_consumed_min=500.0, tor_budget_min=1440.0, lat=20.46, lon=85.88)
+    assert lsfo_high["lsfo_eligible"] is True
+    assert lsfo_high["lsfo_priority"] == "LSFO_PRIORITY_HIGH"
+    assert "AHPGIC" in lsfo_high["target_hospital"] or "AIIMS" in lsfo_high["target_hospital"]
+
+    # 3. API rejects expired NABL on POST /api/shipments with 422
+    with TestClient(app) as client:
+        blocked_nabl = client.post(
+            "/api/shipments",
+            json={
+                "biologicId": "trastuzumab",
+                "corridorId": "NH-16",
+                "packagingTier": "vip_pcm_5c",
+                "departureWindow": "daytime",
+                "nablValid": False,
+            },
+        )
+        assert blocked_nabl.status_code == 422
+
+        # Seed 1 telemetry row before testing trigger enforcement
+        client.post(
+            "/telemetry",
+            json={
+                "batch_id": "IMMUT-01",
+                "timestamp": "2026-04-22T14:00:00Z",
+                "air_temp": 5.0,
+                "core_temp": 4.5,
+                "fan_amps": 1.15,
+                "door_open": 0,
+                "light_exposed": 0,
+                "lat": 20.4625,
+                "lon": 85.8830,
+            },
+        )
+
+    # 4. Append-only DB trigger blocks direct UPDATE on telemetry_logs
+    engine = get_engine(isolated_db)
+    install_immutability_trigger(engine)
+    with pytest.raises(Exception, match="ALCOA\\+ VIOLATION"):
+        with get_session(isolated_db) as session:
+            session.execute(
+                update(telemetry_logs).where(telemetry_logs.c.batch_id == "IMMUT-01").values(core_temp=9.9)
+            )
+
+
+def test_task023_gdp_cold_rooms_agri_exclusion_rescue_desert_and_corridor_persist(isolated_db: str) -> None:
+    from main import app
+    from rule_engine import build_multilingual_alert
+
+    # 1. Bengali localization included in multilingual alert builder
+    alert_bn = build_multilingual_alert(
+        "COMPRESSOR_KILL", "BN-01", "Trastuzumab", 6.2, 10.8, 1400.0, 3.5, 22.8, 88.3, "0A_draw"
+    )
+    assert alert_bn.get("message_bn")
+
+    with TestClient(app) as client:
+        # 2. Corridor persistence: NH-19 shipment preserves corridorId == "NH-19"
+        created = client.post(
+            "/api/shipments",
+            json={
+                "biologicId": "adalimumab",
+                "corridorId": "NH-19",
+                "packagingTier": "vip_pcm_5c",
+                "departureWindow": "overnight",
+                "nablValid": True,
+            },
+        )
+        assert created.status_code == 200
+        det = created.json()
+        assert det["summary"]["corridorId"] == "NH-19"
+        ship_id = det["summary"]["id"]
+
+        # 3. Rescue nodes near Hooghly / Kolkata (rich in agri potato cold stores!) strictly exclude AGRI_POTATO_STORE
+        rn = client.get(f"/api/shipments/{ship_id}/rescue-nodes?radius_km=400")
+        assert rn.status_code == 200
+        rn_json = rn.json()
+        assert rn_json["excluded_agri_count"] >= 1
+        assert len(rn_json["verified_gdp_nodes"]) >= 1
+        assert all(n["facility_type"] != "AGRI_POTATO_STORE" for n in rn_json["verified_gdp_nodes"])
+        assert all(n["is_gdp_licensed"] is True for n in rn_json["verified_gdp_nodes"])
+
+        # 4. Rural rescue desert (remote Kandhamal with tight 30 km radius -> 0 GDP hubs -> insurance bundle)
+        desert = client.get("/rescue-nodes?lat=20.13&lon=84.01&radius_km=30&batch_id=" + ship_id)
+        assert desert.status_code == 200
+        d_json = desert.json()
+        assert d_json["rural_rescue_desert"] is True
+        assert d_json["verified_gdp_nodes"] == []
+        assert d_json["fallback_action"] == "QUARANTINE_ON_ARRIVAL_AND_INSURANCE_TRIGGER"
+        assert "insurance_evidence" in d_json
+
+
+def test_task024_circuit_breaker_weather_precip_day1_physics_only_and_replay_mode(
+    isolated_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    from circuit_breaker import AsyncCircuitBreaker
+    from main import app
+    from ml_residual import FrozenResidualPredictor
+    import weather_service
+
+    # 1. AsyncCircuitBreaker opens after threshold failures and short-circuits subsequent HTTP
+    cb = AsyncCircuitBreaker(failure_threshold=2, recovery_timeout_sec=30.0)
+    assert cb.allow_request("open_meteo") is True
+    cb.record_failure("open_meteo")
+    cb.record_failure("open_meteo")
+    assert cb.get_state("open_meteo") == "OPEN"
+    assert cb.allow_request("open_meteo") is False
+
+    # 2. Expanded Open-Meteo URL includes precipitation, wind_gusts_10m & forecast_days=3
+    url = weather_service._open_meteo_url(20.4625, 85.8830)
+    assert "precipitation" in url
+    assert "wind_gusts_10m" in url
+    assert "forecast_days=3" in url
+
+    # 3. Day-1 Physics-Only mode (ml_enabled=False) sets delta_k_asset=1.0 & prior delay
+    pred = FrozenResidualPredictor()
+    res_day1 = pred.predict(44.0, 900.0, 13.0, 26.7, 88.4, 1.15, 0, "VIP_PCM", ml_enabled=False)
+    assert res_day1.delta_k_asset == 1.0
+    assert "PHYSICS_ONLY_DAY1_PILOT" in res_day1.shap_reason
+
+    # 4. REPLAY_MODE=true bypasses external HTTP completely on /api/pre-dispatch/evaluate
+    weather_calls = {"n": 0}
+
+    class BombAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, *_args, **_kwargs):
+            weather_calls["n"] += 1
+            raise AssertionError("External HTTP must not be called when REPLAY_MODE=true")
+
+    weather_service.clear_weather_cache()
+    monkeypatch.setattr("main.httpx.AsyncClient", BombAsyncClient)
+    monkeypatch.setattr("weather_service.httpx.AsyncClient", BombAsyncClient)
+
+    with TestClient(app) as client:
+        tog = client.post("/api/system/replay-mode", json={"replayMode": True})
+        assert tog.status_code == 200
+        assert tog.json()["replay_mode"] is True
+
+        ev = client.post(
+            "/api/pre-dispatch/evaluate",
+            json={
+                "biologicId": "trastuzumab",
+                "corridorId": "NH-16",
+                "packagingTier": "vip_pcm_5c",
+                "departureWindow": "daytime",
+                "nablValid": True,
+            },
+        )
+        assert ev.status_code == 200
+        assert weather_calls["n"] == 0
+        assert ev.json()["weatherSource"] == "replay_snapshot_cache"
+
+        # Reset replay mode back to False
+        client.post("/api/system/replay-mode", json={"replayMode": False})
+
+
+def test_task025_dead_reckoning_watchdog_mqtt_and_ws_timeout(isolated_db: str) -> None:
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+    import json
+    from database import get_active_alerts, get_batch_status
+    from main import ConnectionManager, app
+    from mqtt_worker import handle_mqtt_message
+    from watchdog import check_dead_reckoning_once
+
+    stale_ts = (datetime.now(timezone.utc) - timedelta(minutes=25)).isoformat()
+    with TestClient(app) as client:
+        # 1. Seed shipment with 25-min old telemetry -> watchdog triggers DEAD_RECKONING + COMM_LOSS
+        client.post(
+            "/telemetry",
+            json={
+                "batch_id": "WATCHDOG-01",
+                "timestamp": stale_ts,
+                "air_temp": 5.2,
+                "core_temp": 4.6,
+                "fan_amps": 1.15,
+                "door_open": 0,
+                "light_exposed": 0,
+                "lat": 20.4625,
+                "lon": 85.8830,
+                "drug_name": "Trastuzumab",
+                "packaging_tier": "ACTIVE_REEFER",
+            },
+        )
+
+    res = asyncio.run(check_dead_reckoning_once(silence_threshold_min=15.0))
+    assert "WATCHDOG-01" in res["transitioned_batches"]
+
+    with get_session(isolated_db) as session:
+        bs = get_batch_status(session, "WATCHDOG-01")
+        assert bs is not None
+        assert float(bs["max_gap_minutes"]) >= 24.0
+        assert bs["release_lane"] == "HUMAN_QA_HOLD"
+        alerts = get_active_alerts(session, "WATCHDOG-01")
+        assert any(a["alert_type"] == "COMM_LOSS" for a in alerts)
+
+    # 2. MQTT worker processes JSON payload through identical ingestion pipeline
+    mqtt_res = handle_mqtt_message(
+        "txbph02/v1/MQTT-01/telemetry",
+        json.dumps(
+            {
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "air_temp": 5.0,
+                "core_temp": 4.4,
+                "fan_amps": 1.15,
+                "door_open": 0,
+                "light_exposed": 0,
+                "lat": 20.4625,
+                "lon": 85.8830,
+            }
+        ).encode("utf-8"),
+    )
+    assert mqtt_res["latest_telemetry"]["source_mode"] == "MQTT_LIVE"
+    assert mqtt_res["batch_status"]["batch_id"] == "MQTT-01"
+
+    # 3. ConnectionManager isolates broken/hung WebSockets via asyncio.gather + timeout
+    mgr = ConnectionManager()
+    delivered: list[dict] = []
+
+    class BrokenWS:
+        async def accept(self):
+            pass
+
+        async def send_json(self, _msg):
+            raise RuntimeError("broken pipe")
+
+    class HealthyWS:
+        async def accept(self):
+            pass
+
+        async def send_json(self, msg):
+            delivered.append(msg)
+
+    broken = BrokenWS()
+    healthy = HealthyWS()
+    mgr.active_connections = [broken, healthy]  # type: ignore[list-item]
+    asyncio.run(mgr.broadcast_local({"event": "ping"}))
+    assert delivered == [{"event": "ping"}]
+    assert broken not in mgr.active_connections
+    assert healthy in mgr.active_connections
+
+
+def test_task026_reportlab_pdf_header_and_live_detail_aci_residual(isolated_db: str) -> None:
+    import hashlib
+    from main import app
+
+    with TestClient(app) as client:
+        # Create two packets showing rapid heating drift after compressor kill -> real physics residual != 0.4
+        client.post(
+            "/telemetry",
+            json={
+                "batch_id": "PDF-LIVE-01",
+                "timestamp": "2026-04-22T14:00:00Z",
+                "air_temp": 4.8,
+                "core_temp": 4.4,
+                "fan_amps": 1.15,
+                "door_open": 0,
+                "light_exposed": 0,
+                "lat": 20.4625,
+                "lon": 85.8830,
+                "ambient_temp_c": 45.0,
+                "solar_w_m2": 900.0,
+            },
+        )
+        client.post(
+            "/telemetry",
+            json={
+                "batch_id": "PDF-LIVE-01",
+                "timestamp": "2026-04-22T14:10:00Z",
+                "air_temp": 10.8,
+                "core_temp": 5.6,
+                "fan_amps": 0.0,
+                "door_open": 0,
+                "light_exposed": 0,
+                "lat": 20.4625,
+                "lon": 85.8830,
+                "ambient_temp_c": 45.0,
+                "solar_w_m2": 900.0,
+            },
+        )
+
+        det = client.get("/api/shipments/PDF-LIVE-01")
+        assert det.status_code == 200
+        det_json = det.json()
+        assert abs(det_json["antiTamper"]["physicsResidualCPerHr"]) > 4.0
+        assert det_json["antiTamper"]["physicsResidualCPerHr"] != 0.4
+
+        pdf_resp = client.get("/api/qa/PDF-LIVE-01/report.pdf")
+        assert pdf_resp.status_code == 200
+        assert pdf_resp.headers["content-type"].startswith("application/pdf")
+        audit_sha = pdf_resp.headers.get("X-Audit-SHA256")
+        assert audit_sha is not None and len(audit_sha) == 64
+        assert hashlib.sha256(pdf_resp.content).hexdigest() == audit_sha
+        assert pdf_resp.content.startswith(b"%PDF-1.")
+        assert len(pdf_resp.content) > 1500  # real ReportLab document with vector graphics & tables
+
+        legacy_pdf = client.get("/audit-dossier/PDF-LIVE-01/pdf")
+        assert legacy_pdf.status_code == 200
+        assert legacy_pdf.headers.get("X-Audit-SHA256") == audit_sha
+
+
+def test_task027_pre_demo_verification_checklist(isolated_db: str) -> None:
+    from main import app
+
+    with TestClient(app) as client:
+        # 1. Freeze-Trap: MKT green (<= 8C) yet batch permanently QUARANTINED
+        client.post("/demo/trigger/reset_batch?batch_id=PREDEMO-MKT")
+        trap = client.post("/demo/trigger/freeze_mkt_trap?batch_id=PREDEMO-MKT")
+        assert trap.status_code == 200
+        assert 2.0 <= trap.json()["batch_status"]["rolling_mkt_c"] <= 8.0
+        assert trap.json()["batch_status"]["status"] == "QUARANTINED"
+
+        # 2. Door-Open 15m: air spikes while core stays safe (< 5.5C) and zero critical quarantine
+        client.post("/demo/trigger/reset_batch?batch_id=PREDEMO-DOOR")
+        door = client.post("/demo/trigger/door_open_15m?batch_id=PREDEMO-DOOR")
+        assert door.status_code == 200
+        assert door.json()["latest_telemetry"]["air_temp"] >= 16.0
+        assert door.json()["latest_telemetry"]["core_temp"] < 5.5
+        assert door.json()["batch_status"]["status"] != "QUARANTINED"
+
+        # 3. Compressor Kill + Potato-Store Exclusion near Kolkata
+        client.post(
+            "/telemetry",
+            json={
+                "batch_id": "PREDEMO-KILL",
+                "timestamp": "2026-04-22T14:00:00Z",
+                "air_temp": 10.8,
+                "core_temp": 6.2,
+                "fan_amps": 0.0,
+                "door_open": 0,
+                "light_exposed": 0,
+                "lat": 22.65,
+                "lon": 88.35,
+            },
+        )
+        rn = client.get("/api/shipments/PREDEMO-KILL/rescue-nodes?radius_km=250")
+        assert rn.status_code == 200
+        assert rn.json()["excluded_agri_count"] >= 1
+        assert all(n["facility_type"] != "AGRI_POTATO_STORE" for n in rn.json()["verified_gdp_nodes"])
+
+        # 4. Offline Backfill Replay + unbroken chain + retroactive freeze
+        bf = client.post(
+            "/telemetry/batch",
+            json=[
+                {
+                    "batch_id": "PREDEMO-BF",
+                    "timestamp": "2026-04-22T12:00:00Z",
+                    "air_temp": 5.0,
+                    "core_temp": 4.5,
+                    "fan_amps": 1.15,
+                    "door_open": 0,
+                    "light_exposed": 0,
+                    "lat": 20.4625,
+                    "lon": 85.8830,
+                },
+                {
+                    "batch_id": "PREDEMO-BF",
+                    "timestamp": "2026-04-22T10:20:00Z",
+                    "air_temp": -3.0,
+                    "core_temp": -2.5,
+                    "fan_amps": 1.15,
+                    "door_open": 0,
+                    "light_exposed": 0,
+                    "lat": 20.4625,
+                    "lon": 85.8830,
+                    "is_offline_sync": True,
+                },
+            ],
+        )
+        assert bf.status_code == 200
+        assert bf.json()["batch_status"]["status"] == "QUARANTINED"
+        with get_session(isolated_db) as session:
+            assert verify_hash_chain(session, "PREDEMO-BF")["valid"] is True
+
+        # 5. Zero-network REPLAY_MODE full loop + ReportLab PDF
+        client.post("/api/system/replay-mode", json={"replayMode": True})
+        pdf = client.get("/api/qa/PREDEMO-BF/report.pdf")
+        assert pdf.status_code == 200
+        assert pdf.headers.get("X-Audit-SHA256")
+        client.post("/api/system/replay-mode", json={"replayMode": False})

@@ -33,8 +33,10 @@ from database import (
     get_last_telemetry_point,
     get_latest_qp_signoff,
     get_session,
+    get_telemetry_by_idempotency_key,
     init_db,
     insert_telemetry_record,
+    query_gdp_rescue_nodes,
     record_qp_signoff,
     register_batch_manifest,
     reset_batch_data,
@@ -44,9 +46,15 @@ from database import (
     verify_hash_chain,
 )
 from ml_residual import FrozenResidualPredictor
-from physics_rta import estimate_vehicle_moving, run_stage1_physics
+from physics_rta import estimate_vehicle_moving, haversine_km, run_stage1_physics
 from redis_store import RedisStore, WS_CHANNEL
-from rule_engine import compute_time_weighted_mkt, compute_usp_mkt, evaluate_batch_state, get_molecule_profile
+from rule_engine import (
+    build_multilingual_alert,
+    compute_time_weighted_mkt,
+    compute_usp_mkt,
+    evaluate_batch_state,
+    get_molecule_profile,
+)
 import weather_service
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -59,6 +67,19 @@ ml_predictor = FrozenResidualPredictor()
 aci_engine = MondrianACI()
 redis_store = RedisStore()
 demo_ambient_override_c: float | None = None
+replay_mode_override: bool | None = None
+
+
+def get_replay_mode() -> bool:
+    """Resolve active REPLAY_MODE (runtime toggle or config setting)."""
+    return get_settings().replay_mode if replay_mode_override is None else replay_mode_override
+
+
+def set_replay_mode(enabled: bool | None) -> bool:
+    """Set or reset runtime REPLAY_MODE override."""
+    global replay_mode_override
+    replay_mode_override = enabled
+    return get_replay_mode()
 
 
 class ConnectionManager:
@@ -76,14 +97,16 @@ class ConnectionManager:
             self.active_connections.remove(websocket)
 
     async def broadcast_local(self, message: dict[str, Any]) -> None:
-        stale: list[WebSocket] = []
-        for connection in self.active_connections:
-            try:
-                await connection.send_json(message)
-            except Exception:
-                stale.append(connection)
-        for conn in stale:
-            self.disconnect(conn)
+        conns = list(self.active_connections)
+        if not conns:
+            return
+        results = await asyncio.gather(
+            *(asyncio.wait_for(c.send_json(message), timeout=2.0) for c in conns),
+            return_exceptions=True,
+        )
+        for conn, res in zip(conns, results):
+            if isinstance(res, Exception):
+                self.disconnect(conn)
 
 
 ws_manager = ConnectionManager()
@@ -147,21 +170,30 @@ def _build_cors_options(raw_origins: str) -> dict[str, Any]:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Initialize DB, verify frozen ML SHA-256, and restore Redis ACI state."""
+    """Initialize DB, verify frozen ML SHA-256, and start Redis WS, Dead-Reckoning & MQTT loops."""
+    from mqtt_worker import mqtt_listener_loop
+    from watchdog import watchdog_loop
+
     validate_production_config(get_settings())
     init_db()
     ml_predictor.load_and_verify()
     redis_store.connect_sync()
     redis_store.load_aci_state(aci_engine)
-    listener_task = asyncio.create_task(_redis_ws_listener())
+    tasks = [
+        asyncio.create_task(_redis_ws_listener()),
+        asyncio.create_task(watchdog_loop(interval_sec=60.0, silence_threshold_min=15.0)),
+        asyncio.create_task(mqtt_listener_loop()),
+    ]
     try:
         yield
     finally:
-        listener_task.cancel()
-        try:
-            await listener_task
-        except asyncio.CancelledError:
-            pass
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
 
 settings = get_settings()
@@ -217,6 +249,12 @@ class TelemetryPacket(BaseModel):
     packaging_tier: Literal["EPS_GEL", "VIP_PCM", "ACTIVE_REEFER"] = "ACTIVE_REEFER"
     ambient_temp_c: float | None = Field(default=None, gt=-80.0, le=80.0, allow_inf_nan=False)
     solar_w_m2: float | None = Field(default=None, ge=0.0, le=2000.0, allow_inf_nan=False)
+    device_id: str = Field("EDGE-01", max_length=64)
+    idempotency_key: str | None = Field(default=None, max_length=128)
+    rear_temp: float | None = Field(default=None, gt=-200.0, le=120.0, allow_inf_nan=False)
+    shock_g: float = Field(0.0, ge=0.0, le=50.0, allow_inf_nan=False)
+    light_lux: float = Field(0.0, ge=0.0, le=200000.0, allow_inf_nan=False)
+    source_mode: str = Field("HTTP_LIVE", max_length=32)
 
     @field_validator("drug_name")
     @classmethod
@@ -239,6 +277,7 @@ class BatchManifestRequest(BaseModel):
     batch_id: str = Field(..., min_length=2, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
     drug_name: str = Field("Trastuzumab", max_length=64)
     packaging_tier: Literal["EPS_GEL", "VIP_PCM", "ACTIVE_REEFER"] = "ACTIVE_REEFER"
+    corridor_id: str = Field("NH-16", min_length=2, max_length=32)
     origin: str = Field("Kolkata", min_length=1, max_length=64)
     destination: str = Field("Cuttack", min_length=1, max_length=64)
 
@@ -317,6 +356,9 @@ def _recompute_chronological_state(
             packaging_tier=packaging_tier,
             delta_k_asset=ml_res.delta_k_asset,
             vehicle_moving=vehicle_moving,
+            prev_air_temp=float(prev_row["air_temp"]) if prev_row else None,
+            dt_hours=dt_hours,
+            rear_temp=float(row["rear_temp"]) if row.get("rear_temp") is not None else None,
         )
         aci_res = aci_engine.update_and_bound(
             operating_mode=phys_res.operating_mode,
@@ -324,9 +366,10 @@ def _recompute_chronological_state(
             delta_t_delay_hours=ml_res.delta_t_delay_hours,
             t_amb_c=t_amb,
         )
-        rolling_readings.append((float(row["core_temp"]), step_dt_min))
-        if len(rolling_readings) > 1440:
-            rolling_readings.pop(0)
+        if row.get("is_valid_reading", True):
+            rolling_readings.append((float(row["core_temp"]), step_dt_min))
+            if len(rolling_readings) > 1440:
+                rolling_readings.pop(0)
         rolling_mkt_c = compute_time_weighted_mkt(rolling_readings)
 
         cur_state, alerts_to_create, alerts_to_resolve = evaluate_batch_state(
@@ -359,6 +402,7 @@ def _recompute_chronological_state(
                 message_hi=alert["message_hi"],
                 shap_reason=alert["shap_reason"],
                 created_at=str(row["timestamp"]),
+                message_bn=alert.get("message_bn", ""),
             )
             if inserted:
                 created_alerts.append(inserted)
@@ -372,6 +416,22 @@ def _recompute_chronological_state(
     return saved_status, created_alerts
 
 
+def _is_filtered_hardware_glitch(
+    packet: TelemetryPacket,
+    last_pt: dict[str, Any] | None,
+    dt_min: float,
+) -> bool:
+    """Detect DS18B20 85.0C power-on reset spikes or severe positive over-range glitches."""
+    if packet.core_temp > 110.0 or packet.air_temp > 110.0:
+        return True
+    if dt_min <= 10.0 and last_pt is not None:
+        core_spike = packet.core_temp == 85.0 and abs(packet.core_temp - float(last_pt["core_temp"])) > 25.0
+        air_spike = packet.air_temp == 85.0 and abs(packet.air_temp - float(last_pt["air_temp"])) > 25.0
+        if core_spike or air_spike:
+            return True
+    return False
+
+
 def _process_packet_sync(
     packet: TelemetryPacket,
     dt_min: float | None = None,
@@ -379,7 +439,16 @@ def _process_packet_sync(
     """Execute the 4-stage pipeline synchronously for a single telemetry packet."""
     t_start = time.perf_counter()
 
-    ts_dt = _parse_iso_ts(packet.timestamp)
+    raw_ts_dt = _parse_iso_ts(packet.timestamp)
+    now_utc = datetime.now(timezone.utc)
+    clock_skew_flag = (
+        raw_ts_dt < datetime(2020, 1, 1, tzinfo=timezone.utc)
+        or raw_ts_dt > now_utc + timedelta(minutes=2)
+    )
+    ts_dt = now_utc if clock_skew_flag else raw_ts_dt
+    effective_ts_str = now_utc.isoformat() if clock_skew_flag else packet.timestamp
+    idem_key = packet.idempotency_key or f"{packet.batch_id}:{packet.device_id}:{packet.timestamp}"
+
     hour_of_day = float(ts_dt.hour)
     shared_override = redis_store.get_demo_ambient_override()
     effective_override = shared_override if shared_override is not None else demo_ambient_override_c
@@ -391,7 +460,10 @@ def _process_packet_sync(
         solar = packet.solar_w_m2 if packet.solar_w_m2 is not None else (750.0 if 8 <= hour_of_day <= 17 else 0.0)
     else:
         w_data, _w_src = weather_service.get_weather_sync(
-            packet.lat, packet.lon, redis_store=redis_store
+            packet.lat,
+            packet.lon,
+            redis_store=redis_store,
+            replay_mode=get_replay_mode(),
         )
         live_amb, live_solar = weather_service.extract_current_conditions(w_data, hour_of_day)
         t_amb = packet.ambient_temp_c if packet.ambient_temp_c is not None else live_amb
@@ -403,6 +475,19 @@ def _process_packet_sync(
         prev_state = get_batch_status(session, packet.batch_id)
         manifest = get_batch_manifest(session, packet.batch_id) if prev_state is None else None
         last_pt = get_last_telemetry_point(session, packet.batch_id)
+        existing_row = get_telemetry_by_idempotency_key(session, idem_key)
+        if existing_row is not None:
+            active_alerts = get_active_alerts(session, packet.batch_id)
+            return {
+                "duplicate_ignored": True,
+                "latency_ms": round((time.perf_counter() - t_start) * 1000.0, 2),
+                "batch_status": prev_state,
+                "latest_telemetry": existing_row,
+                "active_alerts": active_alerts,
+                "new_alerts": [],
+                "pipeline_metrics": {},
+            }
+
         drug_name = (
             prev_state["drug_name"]
             if prev_state
@@ -420,6 +505,12 @@ def _process_packet_sync(
             else (str(last_pt["timestamp"]) if last_pt and last_pt.get("timestamp") else None)
         )
         latest_dt = _parse_iso_ts(latest_ts_str) if latest_ts_str else None
+        if not clock_skew_flag and latest_dt is not None and not packet.is_offline_sync:
+            if ts_dt < latest_dt - timedelta(days=365):
+                clock_skew_flag = True
+                ts_dt = now_utc
+                effective_ts_str = now_utc.isoformat()
+
         is_out_of_order = latest_dt is not None and ts_dt < latest_dt
 
         prev_lat = float(last_pt["lat"]) if last_pt else None
@@ -431,6 +522,81 @@ def _process_packet_sync(
             if dt_min is None:
                 effective_dt_min = elapsed_min
             dt_hours = max(0.0, (ts_dt - latest_dt).total_seconds() / 3600.0)
+
+        row_payload = packet.model_dump()
+        row_payload["timestamp"] = effective_ts_str
+        row_payload["device_ts_raw"] = packet.timestamp
+        row_payload["clock_skew_flag"] = clock_skew_flag
+        row_payload["idempotency_key"] = idem_key
+
+        if _is_filtered_hardware_glitch(packet, last_pt, effective_dt_min):
+            row_payload["is_valid_reading"] = False
+            stored_row = insert_telemetry_record(
+                session, row_payload, regime_class="SENSOR_FAULT_FILTERED"
+            )
+            profile = get_molecule_profile(drug_name)
+            if prev_state is None:
+                saved_status = upsert_batch_status(
+                    session,
+                    {
+                        "batch_id": packet.batch_id,
+                        "drug_name": profile.name,
+                        "packaging_tier": packaging_tier,
+                        "tor_remaining_min": profile.tor_budget_min,
+                        "rta_hours_mean": 24.0,
+                        "rta_hours_low": 18.0,
+                        "rolling_mkt_c": 5.0,
+                        "status": "WARNING",
+                        "release_lane": "HUMAN_QA_HOLD",
+                        "lsfo_priority": "HIGH_TURNOVER_URBAN",
+                        "latest_packet_timestamp": effective_ts_str,
+                    },
+                )
+            else:
+                saved_status = dict(prev_state)
+                saved_status["latest_packet_timestamp"] = effective_ts_str
+                saved_status = upsert_batch_status(session, saved_status)
+
+            alert = build_multilingual_alert(
+                "SENSOR_FAULT_FILTERED",
+                packet.batch_id,
+                profile.name,
+                packet.core_temp,
+                packet.air_temp,
+                float(saved_status["tor_remaining_min"]),
+                float(saved_status["rta_hours_low"]),
+                packet.lat,
+                packet.lon,
+                f"filtered_hardware_glitch core={packet.core_temp:.1f}C",
+            )
+            inserted = create_dedup_alert(
+                session=session,
+                batch_id=packet.batch_id,
+                alert_type=alert["alert_type"],
+                message_en=alert["message_en"],
+                message_od=alert["message_od"],
+                message_hi=alert["message_hi"],
+                shap_reason=alert["shap_reason"],
+                created_at=effective_ts_str,
+            )
+            active_alerts = get_active_alerts(session, packet.batch_id)
+            return {
+                "duplicate_ignored": False,
+                "latency_ms": round((time.perf_counter() - t_start) * 1000.0, 2),
+                "batch_status": saved_status,
+                "latest_telemetry": stored_row,
+                "active_alerts": active_alerts,
+                "new_alerts": [inserted] if inserted else [],
+                "pipeline_metrics": {
+                    "t_sol_air_c": 0.0,
+                    "operating_mode": packaging_tier,
+                    "rta_counterfactual_hours": 0.0,
+                    "physics_residual_c_hr": 0.0,
+                    "filtered_glitch": True,
+                },
+            }
+
+        row_payload["is_valid_reading"] = not (packet.core_temp <= -50.0 or packet.air_temp <= -50.0)
 
         vehicle_moving = estimate_vehicle_moving(
             prev_lat=prev_lat,
@@ -453,7 +619,7 @@ def _process_packet_sync(
             packaging_tier=packaging_tier,
         )
 
-        # Stage 1: Grey-Box Physics & 5-Regime Tamper Classifier
+        # Stage 1: Grey-Box Physics & 6-Regime Tamper Classifier
         phys_res = run_stage1_physics(
             air_temp=packet.air_temp,
             core_temp=packet.core_temp,
@@ -465,6 +631,18 @@ def _process_packet_sync(
             packaging_tier=packaging_tier,
             delta_k_asset=ml_res.delta_k_asset,
             vehicle_moving=vehicle_moving,
+            rear_temp=packet.rear_temp,
+            prev_air_temp=float(last_pt["air_temp"]) if last_pt else None,
+            dt_hours=dt_hours,
+        )
+
+        door_duration_min = (
+            redis_store.record_fault_window(packet.batch_id, "door_open", effective_ts_str)
+            if packet.door_open == 1
+            else (redis_store.clear_fault_window(packet.batch_id, "door_open") or 0.0)
+        )
+        non_thermal_excursion = (packet.shock_g > 3.5) or (
+            packet.light_lux > 500.0 and packet.door_open == 0
         )
 
         # Stage 3: Mondrian Adaptive Conformal Inference (ACI)
@@ -479,7 +657,7 @@ def _process_packet_sync(
         # Append chained ALCOA+ telemetry record
         stored_row = insert_telemetry_record(
             session,
-            packet.model_dump(),
+            row_payload,
             regime_class=phys_res.regime_class,
         )
 
@@ -493,10 +671,13 @@ def _process_packet_sync(
                 solar=solar,
             )
         else:
-            # Compute time-weighted rolling USP <1079.2> MKT over up to 1440 chronological readings
+            # Compute time-weighted rolling USP <1079.2> MKT over up to 1440 valid readings
             temp_rows = session.execute(
                 select(telemetry_logs.c.core_temp, telemetry_logs.c.timestamp)
-                .where(telemetry_logs.c.batch_id == packet.batch_id)
+                .where(
+                    telemetry_logs.c.batch_id == packet.batch_id,
+                    telemetry_logs.c.is_valid_reading.is_(True),
+                )
                 .order_by(telemetry_logs.c.id.desc())
                 .limit(1440)
             ).all()
@@ -526,8 +707,10 @@ def _process_packet_sync(
                 lat=packet.lat,
                 lon=packet.lon,
                 shap_reason=ml_res.shap_reason,
+                non_thermal_excursion=non_thermal_excursion,
+                door_duration_min=door_duration_min,
             )
-            new_status["latest_packet_timestamp"] = packet.timestamp
+            new_status["latest_packet_timestamp"] = effective_ts_str
             saved_status = upsert_batch_status(session, new_status)
 
             for alert_type in alerts_to_resolve:
@@ -543,7 +726,8 @@ def _process_packet_sync(
                     message_od=alert["message_od"],
                     message_hi=alert["message_hi"],
                     shap_reason=alert["shap_reason"],
-                    created_at=packet.timestamp,
+                    created_at=effective_ts_str,
+                    message_bn=alert.get("message_bn", ""),
                 )
                 if inserted:
                     created_alerts.append(inserted)
@@ -552,6 +736,7 @@ def _process_packet_sync(
 
     latency_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
     return {
+        "duplicate_ignored": False,
         "latency_ms": latency_ms,
         "batch_status": saved_status,
         "latest_telemetry": stored_row,
@@ -560,6 +745,8 @@ def _process_packet_sync(
         "pipeline_metrics": {
             "t_sol_air_c": phys_res.t_sol_air_c,
             "operating_mode": phys_res.operating_mode,
+            "rta_counterfactual_hours": phys_res.rta_counterfactual_hours,
+            "physics_residual_c_hr": phys_res.physics_residual_c_hr,
             "vehicle_moving": vehicle_moving,
             "delta_t_delay_hours": ml_res.delta_t_delay_hours,
             "delta_k_asset": ml_res.delta_k_asset,
@@ -608,8 +795,19 @@ def health_check() -> dict[str, Any]:
         "db_connected": db_ok,
         "redis_connected": redis_ok,
         "model_sha256": ml_predictor.sha256,
+        "ml_residual_enabled": cur.ml_residual_enabled,
+        "replay_mode": get_replay_mode(),
         "heatwave_override_c": shared_override if shared_override is not None else demo_ambient_override_c,
     }
+
+
+@app.post("/api/v1/system/replay-mode")
+def toggle_replay_mode_v1(body: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Toggle offline REPLAY_MODE cleanly for zero-network resilience."""
+    body = body or {}
+    val = body.get("replayMode") if "replayMode" in body else body.get("replay_mode")
+    enabled = set_replay_mode(bool(val) if val is not None else not get_replay_mode())
+    return {"replay_mode": enabled, "ml_residual_enabled": get_settings().ml_residual_enabled}
 
 
 @app.post("/batches", dependencies=[Depends(verify_qa_key)])
@@ -623,22 +821,52 @@ def register_batch(req: BatchManifestRequest) -> dict[str, Any]:
             packaging_tier=req.packaging_tier,
             origin=req.origin,
             destination=req.destination,
+            corridor_id=req.corridor_id,
         )
     return {"status": "REGISTERED", "manifest": manifest}
 
 
+@app.get("/rescue-nodes")
+def list_rescue_nodes(
+    lat: float = Query(20.4625, ge=-90.0, le=90.0),
+    lon: float = Query(85.8830, ge=-180.0, le=180.0),
+    radius_km: float = Query(150.0, gt=0.0, le=1500.0),
+    batch_id: str | None = Query(None),
+) -> dict[str, Any]:
+    """Query strictly GDP-licensed active transfer nodes, excluding agricultural/potato stores."""
+    with get_session() as session:
+        if batch_id:
+            pt = get_last_telemetry_point(session, batch_id)
+            if pt and lat == 20.4625 and lon == 85.8830:
+                lat = float(pt["lat"])
+                lon = float(pt["lon"])
+        return query_gdp_rescue_nodes(
+            session=session,
+            lat=lat,
+            lon=lon,
+            radius_km=radius_km,
+            batch_id=batch_id,
+        )
+
+
 @app.post("/telemetry", dependencies=[Depends(verify_device_key)])
-async def ingest_telemetry(packet: TelemetryPacket) -> dict[str, Any]:
+async def ingest_telemetry(
+    packet: TelemetryPacket,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> dict[str, Any]:
     """Ingest a single 3-second ESP32 telemetry packet and broadcast over WebSocket."""
+    if isinstance(idempotency_key, str) and idempotency_key and not packet.idempotency_key:
+        packet = packet.model_copy(update={"idempotency_key": idempotency_key})
     result = await asyncio.to_thread(_process_packet_sync, packet, None)
-    await _publish_ws(
-        {
-            "event": "telemetry_update",
-            "batch_status": result["batch_status"],
-            "latest_telemetry": result["latest_telemetry"],
-            "active_alerts": result["active_alerts"],
-        }
-    )
+    if not result.get("duplicate_ignored"):
+        await _publish_ws(
+            {
+                "event": "telemetry_update",
+                "batch_status": result["batch_status"],
+                "latest_telemetry": result["latest_telemetry"],
+                "active_alerts": result["active_alerts"],
+            }
+        )
     return result
 
 
@@ -688,6 +916,7 @@ async def _fetch_nh16_weather(lat: float = 20.4625, lon: float = 85.8830) -> tup
         redis_store=redis_store,
         async_client_cls=httpx.AsyncClient,
         use_cache=True,
+        replay_mode=get_replay_mode(),
     )
 
 
@@ -697,24 +926,31 @@ async def _fetch_route_eta(
     dest_lat: float = 20.4625,
     dest_lon: float = 85.8830,
 ) -> tuple[float, float, str]:
-    """Fetch real road transit hours & km via OSRM -> Mapbox Directions -> baseline fallback."""
+    """Fetch real road transit hours & km via OSRM -> Mapbox Directions -> circuity baseline fallback."""
+    if get_replay_mode():
+        road_km = round(haversine_km(origin_lat, origin_lon, dest_lat, dest_lon) * 1.28, 1)
+        speed = 28.0 if dest_lat >= 25.0 else 42.0
+        return round(max(1.5, road_km / speed), 2), road_km, "replay_corridor_baseline"
+
     cur = get_settings()
     osrm_url = (
         f"{cur.osrm_base_url}/{origin_lon},{origin_lat};{dest_lon},{dest_lat}"
         "?overview=false"
     )
-    try:
-        async with httpx.AsyncClient(timeout=cur.osrm_timeout_seconds) as client:
-            resp = await client.get(osrm_url)
-            resp.raise_for_status()
-            data = resp.json()
-            routes = data.get("routes") or []
-            if routes:
-                dur_h = round(float(routes[0]["duration"]) / 3600.0, 2)
-                dist_km = round(float(routes[0]["distance"]) / 1000.0, 1)
-                return dur_h, dist_km, "osrm_live"
-    except Exception:
-        pass
+    if weather_service.circuit_breaker.allow_request("osrm", redis_store=redis_store):
+        try:
+            async with httpx.AsyncClient(timeout=cur.osrm_timeout_seconds) as client:
+                resp = await client.get(osrm_url)
+                resp.raise_for_status()
+                data = resp.json()
+                routes = data.get("routes") or []
+                if routes:
+                    weather_service.circuit_breaker.record_success("osrm", redis_store=redis_store)
+                    dur_h = round(float(routes[0]["duration"]) / 3600.0, 2)
+                    dist_km = round(float(routes[0]["distance"]) / 1000.0, 1)
+                    return dur_h, dist_km, "osrm_live"
+        except Exception:
+            weather_service.circuit_breaker.record_failure("osrm", redis_store=redis_store)
 
     if cur.mapbox_access_token:
         mb_url = (
@@ -1112,6 +1348,14 @@ def _build_audit_dossier(batch_id: str) -> dict[str, Any]:
 def export_audit_dossier(batch_id: str) -> dict[str, Any]:
     """Export ALCOA+-compliant QA release/quarantine dossier."""
     return _build_audit_dossier(batch_id)
+
+
+@app.get("/audit-dossier/{batch_id}/pdf", dependencies=[Depends(verify_qa_key)])
+def export_audit_dossier_pdf(batch_id: str) -> Any:
+    """Stream ALCOA+ ReportLab vector PDF audit dossier with X-Audit-SHA256 header."""
+    from api_frontend import download_qa_pdf_api
+
+    return download_qa_pdf_api(batch_id)
 
 
 @app.post("/audit-dossier/{batch_id}/sign", dependencies=[Depends(verify_qa_key)])

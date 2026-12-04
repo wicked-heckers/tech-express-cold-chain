@@ -19,6 +19,11 @@ class Settings(BaseSettings):
 
     env: str = "development"
     allow_demo_endpoints: bool = True
+    ml_residual_enabled: bool = True
+    replay_mode: bool = False
+    mqtt_enabled: bool = False
+    mqtt_broker_host: str = "localhost"
+    mqtt_broker_port: int = 1883
     device_api_key: str = "tx-bph-02-dev-key"
     qa_api_key: str = "tx-bph-02-qa-dev-key"
     cors_allow_origins: str = "*"

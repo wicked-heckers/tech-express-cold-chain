@@ -12,6 +12,8 @@ from typing import Any
 import joblib
 import numpy as np
 
+from config import get_settings
+
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_MODEL_PATH = BASE_DIR / "models" / "residual_lgbm_v1.joblib"
 DEFAULT_HASH_PATH = BASE_DIR / "models" / "residual_lgbm_v1.sha256"
@@ -84,8 +86,19 @@ class FrozenResidualPredictor:
         fan_amps: float,
         door_open: int,
         packaging_tier: str,
+        ml_enabled: bool | None = None,
     ) -> ResidualPrediction:
-        """Predict corridor delay (hours) and asset aging multiplier using frozen weights."""
+        """Predict corridor delay (hours) and asset aging multiplier using frozen weights or Day-1 priors."""
+        use_ml = get_settings().ml_residual_enabled if ml_enabled is None else ml_enabled
+        if not use_ml:
+            prior_delay = 4.5 if lat >= 25.0 else (4.0 if t_amb_c >= 42.0 else 2.0)
+            return ResidualPrediction(
+                delta_t_delay_hours=prior_delay,
+                delta_k_asset=1.0,
+                model_sha256="PHYSICS_ONLY_DAY1_PILOT",
+                shap_reason=f"PHYSICS_ONLY_DAY1_PILOT: static_corridor_prior=+{prior_delay:.1f}h",
+            )
+
         if self._artifact is None:
             self.load_and_verify()
 

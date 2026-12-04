@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 from collections import deque
+from datetime import datetime, timezone
 from typing import Any
 
 import redis
@@ -27,6 +28,7 @@ class RedisStore:
         self._async_client: aioredis.Redis | None = None
         self.available: bool = False
         self._last_sync_attempt: float = 0.0
+        self._memory_fault_windows: dict[str, str] = {}
 
     def connect_sync(self) -> bool:
         """Initialize sync Redis client; returns False if Redis is unreachable."""
@@ -159,6 +161,47 @@ class RedisStore:
         except Exception:
             self._sync_client = None
             self.available = False
+
+    def record_fault_window(self, batch_id: str, fault_type: str, event_ts_iso: str) -> float:
+        """Record fault onset timestamp in Redis (with memory fallback) and return sustained minutes."""
+        key = f"txbph02:ship:{batch_id}:fault_window:{fault_type}"
+        now_dt = datetime.fromisoformat(event_ts_iso.replace("Z", "+00:00"))
+        if now_dt.tzinfo is None:
+            now_dt = now_dt.replace(tzinfo=timezone.utc)
+
+        start_iso = self._memory_fault_windows.get(key)
+        client = self._ensure_sync_client()
+        if client:
+            try:
+                existing = client.get(key)
+                if existing:
+                    start_iso = str(existing)
+                else:
+                    client.setex(key, 7200, now_dt.isoformat())
+                    start_iso = now_dt.isoformat()
+            except Exception:
+                self._sync_client = None
+                self.available = False
+
+        if not start_iso:
+            start_iso = now_dt.isoformat()
+        self._memory_fault_windows[key] = start_iso
+        start_dt = datetime.fromisoformat(start_iso.replace("Z", "+00:00"))
+        if start_dt.tzinfo is None:
+            start_dt = start_dt.replace(tzinfo=timezone.utc)
+        return max(0.0, (now_dt - start_dt).total_seconds() / 60.0)
+
+    def clear_fault_window(self, batch_id: str, fault_type: str) -> None:
+        """Clear sustained fault window once condition returns to nominal."""
+        key = f"txbph02:ship:{batch_id}:fault_window:{fault_type}"
+        self._memory_fault_windows.pop(key, None)
+        client = self._ensure_sync_client()
+        if client:
+            try:
+                client.delete(key)
+            except Exception:
+                self._sync_client = None
+                self.available = False
 
     async def get_async_client(self) -> aioredis.Redis | None:
         """Return connected async Redis client or None if unreachable."""

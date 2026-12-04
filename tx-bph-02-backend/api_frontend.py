@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -17,14 +17,24 @@ from database import (
     get_batch_manifest,
     get_batch_status,
     get_batch_telemetry_rows,
+    get_last_telemetry_point,
     get_latest_qp_signoff,
     get_session,
+    query_gdp_rescue_nodes,
     record_qp_signoff,
     register_batch_manifest,
+    validate_sensors_nabl,
     verify_hash_chain,
 )
-from physics_rta import compute_sol_air_temp, run_stage1_physics, solve_rta_two_node_ode
-from rule_engine import get_molecule_profile, nearest_gdp_hub
+from pdf_generator import generate_alcoa_pdf
+from physics_rta import (
+    compute_physics_residual,
+    compute_sol_air_temp,
+    haversine_km,
+    run_stage1_physics,
+    solve_rta_two_node_ode,
+)
+from rule_engine import compute_dynamic_lsfo, get_molecule_profile, nearest_gdp_hub
 import weather_service
 
 router = APIRouter(prefix="/api", tags=["frontend-live"])
@@ -136,6 +146,7 @@ class PreDispatchEvalIn(BaseModel):
 class CreateShipmentIn(PreDispatchEvalIn):
     origin: str = Field("Kolkata Central Pharma CFA", max_length=64)
     destination: str = Field("", max_length=64)
+    sensorIds: list[str] | None = None
 
 
 class StressTestIn(BaseModel):
@@ -200,6 +211,16 @@ def _build_pdf_bytes(lines: list[str]) -> bytes:
     return bytes(buf)
 
 
+def _resolve_corridor_id(manifest: dict[str, Any] | None, batch_id: str) -> str:
+    if manifest and manifest.get("corridor_id") in _CORRIDORS:
+        return str(manifest["corridor_id"])
+    if "NH19" in batch_id:
+        return "NH-19"
+    if "NH12" in batch_id:
+        return "NH-12-27"
+    return "NH-16"
+
+
 def _format_summary(bs: dict[str, Any], manifest: dict[str, Any] | None, last_row: dict[str, Any] | None) -> dict[str, Any]:
     profile = get_molecule_profile(bs["drug_name"])
     tor_pct = round(max(0.0, min(100.0, (float(bs["tor_remaining_min"]) / profile.tor_budget_min) * 100.0)), 1)
@@ -207,7 +228,7 @@ def _format_summary(bs: dict[str, Any], manifest: dict[str, Any] | None, last_ro
     air = float(last_row["air_temp"]) if last_row else 5.1
     lat = float(last_row["lat"]) if last_row else 21.4942
     lon = float(last_row["lon"]) if last_row else 86.9336
-    corridor_id = "NH-16"
+    corridor_id = _resolve_corridor_id(manifest, bs["batch_id"])
     status_map = {"SAFE": "SAFE", "WARNING": "WARNING", "QUARANTINED": "LOCKED"}
     return {
         "id": bs["batch_id"],
@@ -247,12 +268,40 @@ def _build_detail(session: Any, batch_id: str) -> dict[str, Any]:
     alerts = get_active_alerts(session, batch_id)
     hub = nearest_gdp_hub(summary["coordinates"][1], summary["coordinates"][0])
 
-    from main import redis_store
+    from main import _parse_iso_ts, aci_engine, get_replay_mode, redis_store
 
     lat_val, lon_val = summary["coordinates"][1], summary["coordinates"][0]
-    w_data, _ = weather_service.get_weather_sync(lat_val, lon_val, redis_store=redis_store)
+    w_data, _ = weather_service.get_weather_sync(
+        lat_val, lon_val, redis_store=redis_store, replay_mode=get_replay_mode()
+    )
     live_amb, live_solar = weather_service.extract_current_conditions(w_data)
     sol_air_c = round(compute_sol_air_temp(live_amb, live_solar), 1)
+
+    physics_residual = 0.0
+    if len(rows) >= 2:
+        prev_r, cur_r = rows[-2], rows[-1]
+        dt_h = max(
+            1.0 / 120.0,
+            (_parse_iso_ts(str(cur_r["timestamp"])) - _parse_iso_ts(str(prev_r["timestamp"]))).total_seconds() / 3600.0,
+        )
+        physics_residual = compute_physics_residual(
+            prev_air_temp=float(prev_r["air_temp"]),
+            air_temp=float(cur_r["air_temp"]),
+            dt_hours=dt_h,
+            core_temp=float(cur_r["core_temp"]),
+            t_amb_c=live_amb,
+            solar_w_m2=live_solar,
+            fan_amps=float(cur_r["fan_amps"]),
+            door_open=int(cur_r["door_open"]),
+            packaging_tier=bs["packaging_tier"],
+        )
+
+    aci_mode = "ACTIVE_REEFER" if bs["packaging_tier"] == "ACTIVE_REEFER" else "PASSIVE_SHIPPER"
+    redis_store.load_aci_state(aci_engine)
+    live_alpha = float(aci_engine.alpha_by_mode.get(aci_mode, aci_engine.alpha_target))
+    live_cov_pct = round((1.0 - live_alpha) * 100.0, 1)
+    heatwave_active = live_amb >= 38.0
+    static_cov_pct = 54.0 if heatwave_active else 72.0
 
     series = [
         {
@@ -287,30 +336,33 @@ def _build_detail(session: Any, batch_id: str) -> dict[str, Any]:
             "compressorCurrentA": float(last_row["fan_amps"]) if last_row else 1.15,
             "compressorNote": last_row["regime_class"] if last_row else "NOMINAL",
             "doorLightState": "OPEN / LIGHT" if (last_row and (last_row["door_open"] or last_row["light_exposed"])) else "CLOSED / DARK",
-            "physicsResidualCPerHr": 0.4,
+            "physicsResidualCPerHr": physics_residual,
             "offlineFlashSynced": sum(1 for r in rows if r["is_offline_sync"]),
             "offlineFlashTotal": len(rows),
-            "offlineFlashGaps": 0,
+            "offlineFlashGaps": round(float(bs.get("max_gap_minutes", 0.0)), 1),
             "torRemainingPct": summary["torRemainingPct"],
             "torConsumedPct": round(100.0 - summary["torRemainingPct"], 1),
         },
         "driverAlert": {
             "nearestGdpHub": hub["name"],
-            "distanceKm": 12.4,
+            "distanceKm": round(haversine_km(lat_val, lon_val, float(hub["lat"]), float(hub["lon"])) * 1.28, 1),
             "excludedWarning": "Potato/agro cold stores excluded (freeze-denaturation risk).",
             "messages": {
                 "odia": alerts[0]["message_od"] if alerts else "ତାପମାତ୍ରା ସ୍ୱାଭାବିକ ଅଛି।",
-                "bengali": "তাপমাত্রা স্বাভাবিক আছে।",
+                "bengali": (alerts[0].get("message_bn") or alerts[0]["message_en"]) if alerts else "তাপমাত্রা স্বাভাবিক আছে।",
                 "hindi": alerts[0]["message_hi"] if alerts else "तापमान सामान्य है।",
             },
         },
         "aci": {
-            "staticSplitConformalPct": 71.2,
-            "aciCoveragePct": 89.3,
-            "gamma": 0.05,
+            "staticSplitConformalPct": static_cov_pct,
+            "aciCoveragePct": live_cov_pct,
+            "gamma": aci_engine.gamma,
             "rtaIntervalHours": [summary["rtaLowHours"], round(summary["rtaHours"] * 1.08, 1)],
-            "heatwaveActive": False,
-            "series": [{"step": f"T-{i}", "staticPct": 72.0, "aciPct": 89.3} for i in range(6, 0, -1)],
+            "heatwaveActive": heatwave_active,
+            "series": [
+                {"step": f"T-{i}", "staticPct": static_cov_pct, "aciPct": live_cov_pct}
+                for i in range(6, 0, -1)
+            ],
         },
     }
 
@@ -336,12 +388,19 @@ def _build_qa_dossier(session: Any, bs: dict[str, Any]) -> dict[str, Any]:
         for idx, r in enumerate(rows[-15:])
     ]
     freeze_locked = bs["release_lane"] == "QUARANTINE_LOCKOUT"
+    manifest = get_batch_manifest(session, batch_id)
+    corridor_id = _resolve_corridor_id(manifest, batch_id)
+    lsfo_info = compute_dynamic_lsfo(
+        freeze_locked=freeze_locked,
+        tor_consumed_min=max(0.0, profile.tor_budget_min - float(bs["tor_remaining_min"])),
+        tor_budget_min=profile.tor_budget_min,
+    )
     dossier: dict[str, Any] = {
         "shipmentId": batch_id,
         "lotId": f"LOT-{batch_id}",
         "biologicId": _drug_id_from_name(profile.name),
         "biologicName": profile.name,
-        "corridorId": "NH-16",
+        "corridorId": corridor_id,
         "lane": lane,
         "status": "SIGNED & LOCKED" if signoff else ("RELEASED_ZERO_TOUCH" if lane == "ZERO_TOUCH_RELEASED" else "PENDING_QA"),
         "nablCertId": "NABL-TC-6601-KOL",
@@ -350,8 +409,12 @@ def _build_qa_dossier(session: Any, bs: dict[str, Any]) -> dict[str, Any]:
         "freezeLocked": freeze_locked,
         "torConsumedPct": round(100.0 - tor_pct, 1),
         "uspMktC": float(bs["rolling_mkt_c"]),
-        "lsfoEligible": not freeze_locked and bs["lsfo_priority"] == "HIGH_TURNOVER_URBAN",
-        "lsfoRoutingText": bs["lsfo_priority"],
+        "lsfoEligible": lsfo_info["lsfo_eligible"],
+        "lsfoRoutingText": (
+            f"{lsfo_info['lsfo_priority']} -> {lsfo_info['target_hospital']}"
+            if lsfo_info["lsfo_eligible"]
+            else bs["lsfo_priority"]
+        ),
         "chainIntegrityVerified": bool(chain["valid"]),
         "hashChain": hash_entries,
     }
@@ -510,11 +573,21 @@ async def evaluate_pre_dispatch_api(req: PreDispatchEvalIn) -> dict[str, Any]:
 def create_shipment_api(req: CreateShipmentIn) -> dict[str, Any]:
     from main import TelemetryPacket, _process_packet_sync
 
+    if not req.nablValid:
+        raise HTTPException(
+            status_code=422,
+            detail="ISO 17025 / NABL certificate expired — probe pairing blocked cryptographically.",
+        )
+
     profile = get_molecule_profile(req.biologicId)
     corridor = _CORRIDORS[req.corridorId]
     pkg_backend = _TIER_TO_BACKEND[req.packagingTier]
     batch_id = f"SHP-{req.corridorId.replace('-', '')}-{uuid.uuid4().hex[:6].upper()}"
     with get_session() as session:
+        if req.sensorIds:
+            nabl_errors = validate_sensors_nabl(session, req.sensorIds)
+            if nabl_errors:
+                raise HTTPException(status_code=422, detail="; ".join(nabl_errors))
         register_batch_manifest(
             session=session,
             batch_id=batch_id,
@@ -522,6 +595,7 @@ def create_shipment_api(req: CreateShipmentIn) -> dict[str, Any]:
             packaging_tier=pkg_backend,
             origin=req.origin or "Kolkata Central Pharma CFA",
             destination=req.destination or corridor["dest"],
+            corridor_id=req.corridorId,
         )
     pkt = TelemetryPacket(
         batch_id=batch_id,
@@ -545,6 +619,27 @@ def create_shipment_api(req: CreateShipmentIn) -> dict[str, Any]:
 def get_shipment_detail_api(shipment_id: str) -> dict[str, Any]:
     with get_session() as session:
         return _build_detail(session, shipment_id)
+
+
+@router.get("/shipments/{shipment_id}/rescue-nodes")
+def get_shipment_rescue_nodes_api(
+    shipment_id: str,
+    radius_km: float = Query(150.0, gt=0.0, le=1500.0),
+) -> dict[str, Any]:
+    with get_session() as session:
+        bs = get_batch_status(session, shipment_id)
+        if not bs:
+            raise HTTPException(status_code=404, detail=f"Shipment '{shipment_id}' not found.")
+        last_pt = get_last_telemetry_point(session, shipment_id)
+        lat = float(last_pt["lat"]) if last_pt else 20.4625
+        lon = float(last_pt["lon"]) if last_pt else 85.8830
+        return query_gdp_rescue_nodes(
+            session=session,
+            lat=lat,
+            lon=lon,
+            radius_km=radius_km,
+            batch_id=shipment_id,
+        )
 
 
 @router.post("/shipments/{shipment_id}/stress-test")
@@ -585,6 +680,33 @@ def run_stress_test_api(shipment_id: str, req: StressTestIn) -> dict[str, Any]:
         return _build_detail(session, shipment_id)
 
 
+@router.get("/system/status")
+def get_system_status_api() -> dict[str, Any]:
+    from config import get_settings
+    from main import get_replay_mode
+
+    cur = get_settings()
+    return {
+        "replayMode": get_replay_mode(),
+        "mlResidualEnabled": cur.ml_residual_enabled,
+        "circuitBreaker": {
+            "openMeteo": weather_service.circuit_breaker.get_state("open_meteo"),
+            "osrm": weather_service.circuit_breaker.get_state("osrm"),
+        },
+    }
+
+
+@router.post("/system/replay-mode")
+def toggle_replay_mode_api(body: dict[str, Any] | None = None) -> dict[str, Any]:
+    from config import get_settings
+    from main import get_replay_mode, set_replay_mode
+
+    body = body or {}
+    val = body.get("replayMode") if "replayMode" in body else body.get("replay_mode")
+    enabled = set_replay_mode(bool(val) if val is not None else not get_replay_mode())
+    return {"replay_mode": enabled, "ml_residual_enabled": get_settings().ml_residual_enabled}
+
+
 @router.get("/qa/queue")
 def list_qa_queue_api() -> list[dict[str, Any]]:
     with get_session() as session:
@@ -599,20 +721,15 @@ def download_qa_pdf_api(shipment_id: str) -> Response:
         if not bs:
             raise HTTPException(status_code=404, detail=f"Batch '{shipment_id}' not found.")
         dossier = _build_qa_dossier(session, bs)
-    lines = [
-        "TX-BPH-02 ALCOA+ GxP Cold-Chain Audit Dossier",
-        f"Shipment ID: {dossier['shipmentId']} | Biologic: {dossier['biologicName']}",
-        f"Lane: {dossier['lane']} | Status: {dossier['status']}",
-        f"USP MKT: {dossier['uspMktC']} C | Freeze Locked: {dossier['freezeLocked']}",
-        f"Hash Chain Verified: {dossier['chainIntegrityVerified']} | Entries: {len(dossier['hashChain'])}",
-    ]
-    if dossier.get("signedBy"):
-        lines.append(f"QP Sign-Off: {dossier['signedBy']} ({dossier['disposition']}) at {dossier.get('signedAtIst')}")
-    pdf_bytes = _build_pdf_bytes(lines)
+        rows = get_batch_telemetry_rows(session, shipment_id)
+    pdf_bytes, audit_sha = generate_alcoa_pdf(dossier, rows, bs)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="ALCOA_Audit_{shipment_id}.pdf"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="ALCOA_Audit_{shipment_id}.pdf"',
+            "X-Audit-SHA256": audit_sha,
+        },
     )
 
 

@@ -11,20 +11,23 @@ from typing import Any
 
 import httpx
 
+from circuit_breaker import AsyncCircuitBreaker
 from config import get_settings
 
 BASE_DIR = Path(__file__).resolve().parent
 WEATHER_CACHE_PATH = BASE_DIR / "data" / "nh16_weather_cache.json"
 WEATHER_CACHE_TTL_SEC = 900.0  # 15 minutes
 
+circuit_breaker = AsyncCircuitBreaker(failure_threshold=3, recovery_timeout_sec=60.0)
 _cache_lock = threading.RLock()
 _weather_cache: dict[tuple[float, float], tuple[float, dict[str, Any], str]] = {}
 
 
 def clear_weather_cache() -> None:
-    """Clear in-process weather cache (primarily for isolated tests)."""
+    """Clear in-process weather cache & circuit breaker state (primarily for isolated tests)."""
     with _cache_lock:
         _weather_cache.clear()
+    circuit_breaker.reset()
 
 
 def _coord_key(lat: float, lon: float) -> tuple[float, float]:
@@ -109,9 +112,9 @@ def _open_meteo_url(lat: float, lon: float) -> str:
     return (
         f"{cur.open_meteo_base_url}"
         f"?latitude={lat}&longitude={lon}"
-        "&current=temperature_2m,shortwave_radiation"
-        "&hourly=temperature_2m,shortwave_radiation"
-        "&forecast_days=2&timezone=Asia%2FKolkata"
+        "&current=temperature_2m,shortwave_radiation,precipitation,wind_gusts_10m"
+        "&hourly=temperature_2m,shortwave_radiation,precipitation,wind_gusts_10m"
+        "&forecast_days=3&wind_speed_unit=kmh&timezone=Asia%2FKolkata"
     )
 
 
@@ -121,12 +124,20 @@ async def fetch_weather_async(
     redis_store: Any = None,
     async_client_cls: Any = httpx.AsyncClient,
     use_cache: bool = True,
+    replay_mode: bool = False,
 ) -> tuple[dict[str, Any], str]:
-    """Fetch live Open-Meteo current + 48h forecast with 15-min Redis/memory cache & fallback."""
+    """Fetch live Open-Meteo 72h forecast with circuit breaker, 15-min cache & replay fallback."""
+    if replay_mode:
+        data, _ = _load_static_fallback()
+        return data, "replay_snapshot_cache"
+
     if use_cache:
         cached = _read_cached_entry(lat, lon, redis_store=redis_store)
         if cached is not None:
             return cached
+
+    if not circuit_breaker.allow_request("open_meteo", redis_store=redis_store):
+        return _load_static_fallback()
 
     url = _open_meteo_url(lat, lon)
     try:
@@ -135,11 +146,12 @@ async def fetch_weather_async(
             resp.raise_for_status()
             data = resp.json()
             if _valid_weather_payload(data):
+                circuit_breaker.record_success("open_meteo", redis_store=redis_store)
                 if use_cache:
                     _write_cached_entry(lat, lon, data, "open_meteo_live", redis_store=redis_store)
                 return data, "open_meteo_live"
     except Exception:
-        pass
+        circuit_breaker.record_failure("open_meteo", redis_store=redis_store)
 
     return _load_static_fallback()
 
@@ -159,18 +171,39 @@ def get_weather_sync(
     lat: float = 20.4625,
     lon: float = 85.8830,
     redis_store: Any = None,
+    replay_mode: bool = False,
 ) -> tuple[dict[str, Any], str]:
-    """Synchronously resolve cached/live Open-Meteo weather for hot telemetry ingestion."""
+    """Synchronously resolve cached/live Open-Meteo weather with circuit breaker & replay fallback."""
+    if replay_mode:
+        data, _ = _load_static_fallback()
+        return data, "replay_snapshot_cache"
+
     cached = _read_cached_entry(lat, lon, redis_store=redis_store)
     if cached is not None:
         return cached
 
+    if not circuit_breaker.allow_request("open_meteo", redis_store=redis_store):
+        return _load_static_fallback()
+
     try:
         data, source = _fetch_open_meteo_sync_http(lat, lon)
+        circuit_breaker.record_success("open_meteo", redis_store=redis_store)
         _write_cached_entry(lat, lon, data, source, redis_store=redis_store)
         return data, source
     except Exception:
+        circuit_breaker.record_failure("open_meteo", redis_store=redis_store)
         return _load_static_fallback()
+
+
+def extract_weather_hazards(weather_data: dict[str, Any]) -> dict[str, float]:
+    """Extract peak precipitation (mm) and wind gusts (km/h) over the 24-72h horizon."""
+    hourly = weather_data.get("hourly") or {}
+    precips = [float(v) for v in (hourly.get("precipitation") or [])[:48] if v is not None]
+    gusts = [float(v) for v in (hourly.get("wind_gusts_10m") or [])[:48] if v is not None]
+    return {
+        "max_precip_mm": round(max(precips) if precips else 0.0, 2),
+        "max_wind_gust_kmh": round(max(gusts) if gusts else 0.0, 1),
+    }
 
 
 def extract_current_conditions(

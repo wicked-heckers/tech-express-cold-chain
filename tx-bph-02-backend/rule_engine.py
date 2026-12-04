@@ -13,8 +13,15 @@ DELTA_H_J_PER_MOL = 83144.0  # 83.144 kJ/mol
 GAS_CONSTANT_J_PER_MOL_K = 8.3144626
 KELVIN_OFFSET = 273.15
 
-# GDP-Licensed Rescue Hubs along NH-16 (Cuttack - Bhubaneswar)
+# GDP-Licensed Rescue Hubs across Eastern India corridors (NH-16, NH-19, NH-12-27)
 GDP_RESCUE_HUBS = [
+    {
+        "name": "Kolkata Park Circus GDP CFA",
+        "lat": 22.5448,
+        "lon": 88.3665,
+        "license": "CDSCO-WB-GDP-2025-008",
+        "hospital_target": "Tata Medical Center Kolkata",
+    },
     {
         "name": "Cuttack Manguli GDP Pharma CFA Hub",
         "lat": 20.5140,
@@ -28,6 +35,34 @@ GDP_RESCUE_HUBS = [
         "lon": 85.8545,
         "license": "CDSCO-OD-GDP-2025-029",
         "hospital_target": "AIIMS Bhubaneswar",
+    },
+    {
+        "name": "Dhanbad Saraidhela GDP Pharma Depot",
+        "lat": 23.8124,
+        "lon": 86.4472,
+        "license": "CDSCO-JH-GDP-2025-011",
+        "hospital_target": "AIIMS Patna",
+    },
+    {
+        "name": "Patna Kankarbagh GDP Pharma CFA",
+        "lat": 25.5941,
+        "lon": 85.1376,
+        "license": "CDSCO-BR-GDP-2025-019",
+        "hospital_target": "AIIMS Patna",
+    },
+    {
+        "name": "Siliguri Sevoke Road GDP CFA",
+        "lat": 26.7271,
+        "lon": 88.4312,
+        "license": "CDSCO-WB-GDP-2025-041",
+        "hospital_target": "North Bengal Medical College",
+    },
+    {
+        "name": "Guwahati Ulubari GDP Pharma Depot",
+        "lat": 26.1731,
+        "lon": 91.7510,
+        "license": "CDSCO-AS-GDP-2025-017",
+        "hospital_target": "GMCH Guwahati",
     },
 ]
 
@@ -176,6 +211,79 @@ def nearest_gdp_hub(lat: float, lon: float) -> dict[str, Any]:
     )
 
 
+def evaluate_arrival_disposition(
+    freeze_locked: bool,
+    tor_consumed_min: float,
+    tamper_flag_count: int,
+    max_gap_minutes: float,
+    nabl_valid: bool,
+    chain_valid: bool,
+    non_thermal_excursions: int,
+) -> dict[str, Any]:
+    """Fail-closed 7-invariant arrival disposition gate (EU Annex 16 / CDSCO GDP)."""
+    reasons: list[str] = []
+    try:
+        if freeze_locked:
+            reasons.append("FREEZE_LOCKED")
+        if float(tor_consumed_min) > 0.0:
+            reasons.append("TOR_CONSUMED_NONZERO")
+        if int(tamper_flag_count) > 0:
+            reasons.append("TAMPER_FLAGS_PRESENT")
+        if float(max_gap_minutes) > 15.0:
+            reasons.append("COMM_GAP_EXCEEDED")
+        if not nabl_valid:
+            reasons.append("NABL_CERT_INVALID")
+        if not chain_valid:
+            reasons.append("HASH_CHAIN_BROKEN")
+        if int(non_thermal_excursions) > 0:
+            reasons.append("NON_THERMAL_EXCURSION")
+    except Exception:
+        reasons.append("VERIFICATION_EXCEPTION")
+
+    eligible = len(reasons) == 0
+    return {
+        "disposition_lane": "DELIVERED_ZERO_TOUCH" if eligible else "QUARANTINE_HOLD",
+        "eligible_zero_touch": eligible,
+        "blocking_reasons": reasons,
+    }
+
+
+def compute_dynamic_lsfo(
+    freeze_locked: bool,
+    tor_consumed_min: float,
+    tor_budget_min: float,
+    lat: float = 20.4625,
+    lon: float = 85.8830,
+) -> dict[str, Any]:
+    """
+    Compute Dynamic Least-Stability-Budget-First-Out (LSFO) routing only for
+    compliant, non-frozen lots with positive remaining TOR budget.
+    """
+    if freeze_locked or tor_budget_min <= 0.0 or tor_consumed_min > tor_budget_min:
+        return {
+            "lsfo_eligible": False,
+            "lsfo_priority": "HOLD_QUARANTINE",
+            "remaining_budget_ratio": 0.0,
+            "target_hospital": None,
+        }
+    if tor_consumed_min <= 0.0:
+        return {
+            "lsfo_eligible": False,
+            "lsfo_priority": "STANDARD",
+            "remaining_budget_ratio": 1.0,
+            "target_hospital": None,
+        }
+
+    remaining_ratio = round(max(0.0, 1.0 - (tor_consumed_min / tor_budget_min)), 3)
+    hub = nearest_gdp_hub(lat, lon)
+    return {
+        "lsfo_eligible": True,
+        "lsfo_priority": "LSFO_PRIORITY_HIGH" if remaining_ratio < 0.75 else "LSFO_PRIORITY_STANDARD",
+        "remaining_budget_ratio": remaining_ratio,
+        "target_hospital": str(hub["hospital_target"]),
+    }
+
+
 def build_multilingual_alert(
     alert_type: str,
     batch_id: str,
@@ -188,8 +296,52 @@ def build_multilingual_alert(
     lon: float,
     shap_reason: str,
 ) -> dict[str, str]:
-    """Generate localized English, Odia, and Hindi alerts with GDP rescue guidance."""
+    """Generate localized English, Odia, Hindi, and Bengali alerts with GDP rescue guidance."""
     hub = nearest_gdp_hub(lat, lon)
+    bn_templates = {
+        "SENSOR_FAULT": f"সেন্সর ত্রুটি [{batch_id}]: প্রোব বিচ্ছিন্ন ({core_temp:.1f}C)। যাচাই পর্যন্ত QUARANTINED।",
+        "HARD_FREEZE_LOCKOUT": f"জরুরি সতর্কতা [{batch_id}]: {drug_name} তাপমাত্রা {core_temp:.1f}C (<0C)। স্থায়ীভাবে QUARANTINED।",
+        "TOR_EXHAUSTED_LOCKOUT": f"TOR সীমা শেষ [{batch_id}]: {drug_name} ({core_temp:.1f}C)। ব্যাচ QUARANTINED।",
+        "COMPRESSOR_KILL": f"সতর্কতা [{batch_id}]: দরজা বন্ধ অবস্থায় রিফার বন্ধ (0A)। কুলিং চালু করুন বা {hub['name']} যান। আলু হিমাগারে নেবেন না।",
+        "PROBE_GAMING": f"সেন্সর কারচুপি [{batch_id}]: এয়ার ও কোর তাপমাত্রায় >8C পার্থক্য ({air_temp:.1f}C/{core_temp:.1f}C)।",
+        "DOOR_OPEN_OPS": f"বিজ্ঞপ্তি [{batch_id}]: দরজা খোলা (বায়ু {air_temp:.1f}C, কোর {core_temp:.1f}C)। দ্রুত দরজা বন্ধ করুন।",
+        "LIGHT_TAMPER": f"সতর্কতা [{batch_id}]: বন্ধ বাক্সে আলো শনাক্ত হয়েছে (কোর {core_temp:.1f}C)। সিল পরীক্ষা করুন।",
+        "MECHANICAL_COP_FAULT": f"যান্ত্রিক ত্রুটি [{batch_id}]: কম্প্রেসর >18A। {hub['name']} এ সতর্কবার্তা পাঠানো হয়েছে।",
+        "DOOR_OPEN_EXTENDED": f"দরজা লঙ্ঘন [{batch_id}]: ২০ মিনিটের বেশি দরজা খোলা। অবিলম্বে বন্ধ করুন।",
+        "NON_THERMAL_EXCURSION": f"অ-তাপীয় ত্রুটি [{batch_id}]: {drug_name} এ ঝাঁকুনি বা আলোর প্রভাব। QA যাচাই প্রয়োজন।",
+        "SENSOR_FAULT_FILTERED": f"সেন্সর স্পাইক ফিল্টার্ড [{batch_id}]: হার্ডওয়্যার ত্রুটি ({core_temp:.1f}C) বাদ দেওয়া হয়েছে।",
+        "COMM_LOSS": f"যোগাযোগ বিচ্ছিন্ন [{batch_id}]: >15 মিনিট কোনো টেলিমেট্রি নেই। ডেড-রেকনিং চলছে।",
+    }
+    default_bn = (
+        f"QA সতর্কতা [{batch_id}]: {drug_name} কোর {core_temp:.1f}C, বাকি RTA {rta_hours_low:.1f}ঘ। "
+        f"{hub['hospital_target']} বা {hub['name']} এ নিয়ে যান। আলু হিমাগার নিষিদ্ধ।"
+    )
+    alert = _build_multilingual_alert_core(
+        alert_type,
+        batch_id,
+        drug_name,
+        core_temp,
+        air_temp,
+        tor_remaining_min,
+        rta_hours_low,
+        hub,
+        shap_reason,
+    )
+    alert["message_bn"] = bn_templates.get(alert_type, default_bn)
+    return alert
+
+
+def _build_multilingual_alert_core(
+    alert_type: str,
+    batch_id: str,
+    drug_name: str,
+    core_temp: float,
+    air_temp: float,
+    tor_remaining_min: float,
+    rta_hours_low: float,
+    hub: dict[str, Any],
+    shap_reason: str,
+) -> dict[str, str]:
 
     if alert_type == "SENSOR_FAULT":
         return {
@@ -321,6 +473,87 @@ def build_multilingual_alert(
             "shap_reason": shap_reason,
         }
 
+    if alert_type == "MECHANICAL_COP_FAULT":
+        return {
+            "alert_type": alert_type,
+            "message_en": (
+                f"MECHANICAL FAULT [{batch_id}]: Condenser fouling / COP collapse (>18A draw with drift). "
+                f"Pre-alert {hub['name']} ({hub['lat']}, {hub['lon']})."
+            ),
+            "message_od": (
+                f"ଯାନ୍ତ୍ରିକ ତ୍ରୁଟି [{batch_id}]: କମ୍ପ୍ରେସର ଅଧିକ ବିଦ୍ୟୁତ୍ (>18A) ନେଉଛି। "
+                f"{hub['name']} କୁ ସତର୍କ କରାନ୍ତୁ।"
+            ),
+            "message_hi": (
+                f"यांत्रिक खराबी [{batch_id}]: कंडेंसर / COP गिरावट (>18A)। {hub['name']} को सूचित करें।"
+            ),
+            "shap_reason": shap_reason,
+        }
+
+    if alert_type == "DOOR_OPEN_EXTENDED":
+        return {
+            "alert_type": alert_type,
+            "message_en": (
+                f"DOOR VIOLATION [{batch_id}]: Cargo door open > 20 min (air {air_temp:.1f}C, core {core_temp:.1f}C). "
+                f"Close cargo door immediately."
+            ),
+            "message_od": (
+                f"କବାଟ ଚେତାବନୀ [{batch_id}]: ୨୦ ମିନିଟରୁ ଅଧିକ କବାଟ ଖୋଲା ଅଛି। ତୁରନ୍ତ ବନ୍ଦ କରନ୍ତୁ।"
+            ),
+            "message_hi": (
+                f"दरवाज़ा उल्लंघन [{batch_id}]: 20 मिनट से अधिक दरवाज़ा खुला है। तुरंत बंद करें।"
+            ),
+            "shap_reason": shap_reason,
+        }
+
+    if alert_type == "NON_THERMAL_EXCURSION":
+        return {
+            "alert_type": alert_type,
+            "message_en": (
+                f"NON-THERMAL EXCURSION [{batch_id}]: Agitation shock or unboxed light breach on {drug_name}. "
+                f"Hold for human QA inspection."
+            ),
+            "message_od": (
+                f"ଅଣ-ତାପୀୟ ବିଚ୍ୟୁତି [{batch_id}]: {drug_name} ରେ ଝଟକା କିମ୍ବା ଆଲୋକ ପ୍ରଭାବ। QA ଯାଞ୍ଚ ଆବଶ୍ୟକ।"
+            ),
+            "message_hi": (
+                f"गैर-तापीय विचलन [{batch_id}]: {drug_name} में झटका या रोशनी का प्रभाव। QA जांच आवश्यक है।"
+            ),
+            "shap_reason": shap_reason,
+        }
+
+    if alert_type == "SENSOR_FAULT_FILTERED":
+        return {
+            "alert_type": alert_type,
+            "message_en": (
+                f"GLITCH FILTERED [{batch_id}]: Hardware spike ({core_temp:.1f}C / {air_temp:.1f}C) "
+                f"excluded from TOR/MKT; inspect probe wiring."
+            ),
+            "message_od": (
+                f"ତ୍ରୁଟି ଫିଲ୍ଟର୍ [{batch_id}]: ସେନ୍ସର ସ୍ପାଇକ୍ ({core_temp:.1f}C) ବାଦ୍ ଦିଆଗଲା।"
+            ),
+            "message_hi": (
+                f"सेंसर गड़बड़ी फ़िल्टर [{batch_id}]: हार्डवेयर स्पाइक ({core_temp:.1f}C) को बाहर रखा गया।"
+            ),
+            "shap_reason": shap_reason,
+        }
+
+    if alert_type == "COMM_LOSS":
+        return {
+            "alert_type": alert_type,
+            "message_en": (
+                f"COMM LOSS [{batch_id}]: Telemetry silent (>15m dead zone). Cloud dead-reckoning active "
+                f"(RTA_low {rta_hours_low:.1f}h); ZERO_TOUCH auto-release revoked."
+            ),
+            "message_od": (
+                f"ଯୋଗାଯୋଗ ବିଚ୍ଛିନ୍ନ [{batch_id}]: ୧୫ ମିନିଟରୁ ଅଧିକ ସିଗନାଲ୍ ନାହିଁ। କ୍ଲାଉଡ୍ ଡେଡ୍-ରେକନିଂ ଚାଲୁ ଅଛି।"
+            ),
+            "message_hi": (
+                f"कम्युनिकेशन लॉस [{batch_id}]: 15 मिनट से अधिक सिग्नल नहीं मिला। डेड-रेकनिंग सक्रिय है।"
+            ),
+            "shap_reason": shap_reason,
+        }
+
     # TOR_EXCURSION_ACTIVE or LOW_RTA_RESCUE
     return {
         "alert_type": alert_type,
@@ -359,6 +592,8 @@ def evaluate_batch_state(
     lat: float = 20.4625,
     lon: float = 85.8830,
     shap_reason: str = "physics_ode_nominal",
+    non_thermal_excursion: bool = False,
+    door_duration_min: float = 0.0,
 ) -> tuple[dict[str, Any], list[dict[str, str]], list[str]]:
     """
     Evaluate molecule TOR state machine, hard-freeze lockout, and Dynamic LSFO.
@@ -580,8 +815,71 @@ def evaluate_batch_state(
                 "door_open=1 (cargo monitored)",
             )
         )
+        if door_duration_min > 20.0:
+            if status == "SAFE":
+                status = "WARNING"
+            if release_lane == "ZERO_TOUCH":
+                release_lane = "HUMAN_QA_HOLD"
+            alerts_to_create.append(
+                build_multilingual_alert(
+                    "DOOR_OPEN_EXTENDED",
+                    batch_id,
+                    profile.name,
+                    core_temp,
+                    air_temp,
+                    tor_remaining,
+                    rta_hours_low,
+                    lat,
+                    lon,
+                    f"door_open_duration={door_duration_min:.1f}m > 20m",
+                )
+            )
+        else:
+            alerts_to_resolve.append("DOOR_OPEN_EXTENDED")
     else:
-        alerts_to_resolve.append("DOOR_OPEN_OPS")
+        alerts_to_resolve.extend(["DOOR_OPEN_OPS", "DOOR_OPEN_EXTENDED"])
+
+    if regime_class == "MECHANICAL_COP_FAULT" and status != "QUARANTINED":
+        if status == "SAFE":
+            status = "WARNING"
+        if release_lane == "ZERO_TOUCH":
+            release_lane = "HUMAN_QA_HOLD"
+        alerts_to_create.append(
+            build_multilingual_alert(
+                "MECHANICAL_COP_FAULT",
+                batch_id,
+                profile.name,
+                core_temp,
+                air_temp,
+                tor_remaining,
+                rta_hours_low,
+                lat,
+                lon,
+                shap_reason,
+            )
+        )
+    else:
+        alerts_to_resolve.append("MECHANICAL_COP_FAULT")
+
+    if non_thermal_excursion and status != "QUARANTINED":
+        if status == "SAFE":
+            status = "WARNING"
+        if release_lane == "ZERO_TOUCH":
+            release_lane = "HUMAN_QA_HOLD"
+        alerts_to_create.append(
+            build_multilingual_alert(
+                "NON_THERMAL_EXCURSION",
+                batch_id,
+                profile.name,
+                core_temp,
+                air_temp,
+                tor_remaining,
+                rta_hours_low,
+                lat,
+                lon,
+                "shock_g>3.5 or light_lux>500 sealed",
+            )
+        )
 
     new_status = {
         "batch_id": batch_id,
