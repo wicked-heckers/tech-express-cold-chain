@@ -1,0 +1,27 @@
+# TX-BPH-02 Backend Verification & Gap Audit
+
+**Audited Against:**
+- `/Users/rohitjain/Developer/cold chain/backendplan.md`
+- `/Users/rohitjain/Developer/cold chain/tech-express-cold-chain/Eastern India Biologics Cold Chain.md`
+- `/Users/rohitjain/Developer/cold chain/tech-express-cold-chain/short explanation.md`
+
+**Audit Scope:** `tx-bph-02-backend/` (`main.py`, `api_frontend.py`, `physics_rta.py`, `ml_residual.py`, `aci_margin.py`, `rule_engine.py`, `database.py`, `redis_store.py`, `weather_service.py`, `config.py`, `requirements.txt`, `docker-compose.yml`).
+
+---
+
+## Executive Verdict
+
+The existing `tx-bph-02-backend` already implements a clean 4-stage pipeline foundation (`physics_rta.py`, SHA-256 verified frozen LightGBM `ml_residual.py`, `MondrianACI` in `aci_margin.py`, `evaluate_batch_state` + USP `<1079.2>` time-weighted MKT in `rule_engine.py`, SHA-256 hash chaining + advisory/immediate locks in `database.py`, cached live Open-Meteo in `weather_service.py`, and `/api/*` frontend integration in `api_frontend.py`).
+
+However, **8 concrete architectural, regulatory, hardware-resilience, and spatial gaps** exist between the current code and the three specification blueprints:
+
+| Gap ID | Severity | Area | Current Code Evidence | Spec Requirement Missing |
+|---|---|---|---|---|
+| **GAP-01** | High | Physics ODE Solver | `physics_rta.py:120-228` uses Forward Euler with 1 unified wall model and returns only `rta_hours_mean` + 3-tier fixed params | Fixed-step **RK4** (`dt=60s`); distinct **Mode 1 Passive Enthalpy/PCM** ($H, T_{\text{pay}}, T_{\text{van}}$) vs **Mode 2 Active 14-ft Reefer** ($\alpha=0.45, h_o=20$); dual output (`rta_nominal_hours`, `rta_counterfactual_hours` for compressor-off rescue lead time); `physics_residual_c_hr` |
+| **GAP-02** | Critical | Edge Ingestion, Tamper & Sentinels | `main.py:203-220, 375-550` lacks `idempotency_key`, RTC drift handling, 3-zone probe gradient (`rear_temp`), `85.0°C`/`-127°C` glitch filtering, and `MECHANICAL_COP_FAULT` | Deterministic `idempotency_key` deduplication (`duplicate_ignored`); `device_ts_raw` + `clock_skew_flag`; DS18B20 `85.0°C` jump / `-127°C` `SENSOR_FAULT_FILTERED`; `rear_temp`, `shock_g`, `light_lux`; `MECHANICAL_COP_FAULT` (>18A + drift); Redis fault hysteresis (`ship:{id}:fault_window`); benign <=20m vs >20m door alert |
+| **GAP-03** | High | DB Immutability, NABL Lock & Fail-Closed Disposition | `database.py:42-60, 526-557` has no `UPDATE/DELETE` DB triggers, no `sensors_registry` 48h NABL expiry lock, and `POST /api/shipments` ignores `nablValid=false` | Append-only DB trigger (`trg_telemetry_immutable`); `sensors_registry` table + 48h NABL expiry check (`422` on expired dispatch); fail-closed 7-invariant `evaluate_arrival_disposition()`; Dynamic LSFO boundary check (`remaining_budget_ratio`, `LSFO_PRIORITY_HIGH`) & >=20-char QA justification |
+| **GAP-04** | High | GDP Cold Rooms vs Potato Stores & Multi-Corridor Routing | `rule_engine.py:17-37` hardcodes only 2 Odisha hubs; `api_frontend.py:210, 267, 344` hardcodes `NH-16` & `distanceKm: 12.4` | Seeded `cold_rooms_directory` across NH-16, NH-19, NH-12-27 including blacklisted `AGRI_POTATO_STORE` rows; `/api/shipments/{id}/rescue-nodes` & `/rescue-nodes`; `excluded_agri_count`; **Rural Rescue Desert** fallback (`rural_rescue_desert: true` + `INSURANCE_TRIGGER` evidence bundle); persist `corridor_id` in `batches_manifest` |
+| **GAP-05** | High | Circuit Breaker, Expanded Open-Meteo & Day-1 / Replay Mode | `weather_service.py:107-145` pulls only 2 Open-Meteo vars without a Redis-backed circuit breaker; `config.py` lacks `ML_RESIDUAL_ENABLED` / `REPLAY_MODE` | Async **Circuit Breaker** (`CLOSED`/`OPEN`/`HALF_OPEN`) in Redis/memory; pull `precipitation,wind_gusts_10m` & `forecast_days=3`; Day-1 `ML_RESIDUAL_ENABLED` Physics-Only switch (`delta_k_asset=1.0`, static corridor quantile priors); `REPLAY_MODE` endpoint `/api/system/replay-mode` & `/api/v1/system/replay-mode` |
+| **GAP-06** | High | Dead-Reckoning Watchdog, MQTT & WebSocket Timeout | `main.py:64-88, 149-165` has only `_redis_ws_listener`; sequential `ws.send_json()` has no timeout/gather; no silence watchdog or MQTT worker | 60s `dead_reckoning_watchdog` detecting >15m silence (`DEAD_RECKONING` / `COMM_LOSS`), incrementing `max_gap_minutes`, advancing ODE on live Open-Meteo weather; configurable `mqtt_worker.py`; `asyncio.gather` + 2s timeout in `ConnectionManager.broadcast_local` |
+| **GAP-07** | Medium | ALCOA+ ReportLab Vector PDF + `X-Audit-SHA256` | `api_frontend.py:172-201, 595-616` writes 6 lines of raw text PDF without ReportLab, vector charts, MKT disclaimer, or `X-Audit-SHA256` header | `reportlab` in `requirements.txt`; in-memory `io.BytesIO()` vector PDF (`Drawing`/`LinePlot`, NABL block, *"Secondary Audit Artifact — Does Not Override Freeze Lockout"* disclaimer, hash-chain table, QP signature) + `X-Audit-SHA256` header on `/api/qa/{id}/report.pdf` and `/audit-dossier/{id}/pdf` |
+| **GAP-08** | Medium | Live Frontend Detail Telemetry & Bengali/Odia/Hindi Sync | `api_frontend.py:258, 271, 275-282` returns hardcoded `physicsResidualCPerHr: 0.4`, static `aci` `72.0`/`89.3`, and static Bengali string | Wire real `physics_residual_c_hr`, live `aci_engine` residuals/coverage, real Bengali localized alerts in `build_multilingual_alert`, dynamic GDP hub distances & corridor labels across `shipment`, `detail`, and `qa_dossier` |
