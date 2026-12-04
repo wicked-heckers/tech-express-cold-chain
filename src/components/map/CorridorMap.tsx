@@ -95,6 +95,7 @@ export interface CorridorMapProps {
   mode: AppMode;
   mapboxToken?: string;
   selectedShipmentId?: string;
+  compact?: boolean;
   className?: string;
 }
 
@@ -370,9 +371,11 @@ export function CorridorMap({
   mode,
   mapboxToken,
   selectedShipmentId,
+  compact = false,
   className,
 }: CorridorMapProps) {
   const [mapErrored, setMapErrored] = useState(false);
+  const [overlaysOpen, setOverlaysOpen] = useState(!compact);
   const [layers, setLayers] = useState<LayerVisibilityState>({
     gdpRooms: true,
     potatoStores: true,
@@ -496,12 +499,17 @@ export function CorridorMap({
   return (
     <div
       className={cn(
-        'relative h-full min-h-[460px] w-full overflow-hidden rounded-xl border border-slate-200 bg-[#f1f5f9] shadow-xs',
+        'relative h-full w-full overflow-hidden rounded-xl border border-slate-200 bg-[#f1f5f9] shadow-xs',
+        compact ? 'min-h-[245px]' : 'min-h-[460px]',
         className,
       )}
     >
       <Map
-        initialViewState={EASTERN_INDIA_VIEWPORT}
+        initialViewState={
+          compact
+            ? { longitude: 86.8, latitude: 22.9, zoom: 4.3 }
+            : EASTERN_INDIA_VIEWPORT
+        }
         mapboxAccessToken={tokenValid ? resolvedToken : undefined}
         mapStyle={useOfflineStyle ? OFFLINE_MAP_STYLE : ONLINE_MAP_STYLE}
         interactiveLayerIds={interactiveLayerIds}
@@ -952,7 +960,7 @@ export function CorridorMap({
       </Map>
 
       {/* Top-Left Compact Glassmorphic Layer Dock & Basemap Pill */}
-      <div className="pointer-events-none absolute top-3 left-3 z-10 flex flex-col gap-2 max-w-[235px]">
+      <div className="pointer-events-none absolute top-3 left-3 z-10 flex flex-col gap-2 max-w-[265px]">
         <div
           className={cn(
             'pointer-events-auto inline-flex items-center gap-1.5 self-start rounded-full border px-2.5 py-1 text-[10.5px] font-mono font-semibold shadow-sm backdrop-blur-md',
@@ -979,7 +987,15 @@ export function CorridorMap({
           aria-label="Corridor map layer controls"
           className="pointer-events-auto rounded-2xl border border-white/80 bg-white/90 p-2.5 shadow-lg backdrop-blur-md"
         >
-          <div className="mb-2 flex items-center justify-between gap-2 px-0.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+          <button
+            type="button"
+            onClick={() => setOverlaysOpen((prev) => !prev)}
+            aria-expanded={overlaysOpen}
+            className={cn(
+              'w-full flex items-center justify-between gap-2 px-0.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-500',
+              overlaysOpen ? 'mb-2' : 'mb-0',
+            )}
+          >
             <span className="inline-flex items-center gap-1.5">
               <Layers className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />
               <span>Map Overlays</span>
@@ -987,9 +1003,10 @@ export function CorridorMap({
             <span className="rounded-full bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
               {Object.values(layers).filter(Boolean).length}/4
             </span>
-          </div>
+          </button>
 
-          <div className="space-y-1.5">
+          {overlaysOpen && (
+            <div className="space-y-1.5">
             {LAYER_TOGGLE_CONFIGS.map((item) => {
               const enabled = layers[item.key];
               const switchId = `corridor-layer-switch-${item.key}`;
@@ -1043,7 +1060,8 @@ export function CorridorMap({
                 </div>
               );
             })}
-          </div>
+            </div>
+          )}
         </section>
       </div>
 

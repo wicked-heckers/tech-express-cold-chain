@@ -82,41 +82,50 @@ async function renderControlTower(initialPath = '/') {
   });
 }
 
-describe('ControlTowerPage', () => {
-  it('renders all 4 KPI card titles and values from AppStateContext', async () => {
+describe('ControlTowerPage (Moveon. Cold-Chain Dashboard)', () => {
+  it('renders left-column Route Status, Live Safety Rating, and Driver Info cards', async () => {
     await renderControlTower();
 
-    const kpiRegion = screen.getByRole('region', {
-      name: /Network KPI overview/i,
+    const leftRegion = screen.getByRole('region', {
+      name: /Shipment and route status/i,
     });
 
-    expect(within(kpiRegion).getByText('Active Shipments')).toBeInTheDocument();
-    expect(within(kpiRegion).getByText('6')).toBeInTheDocument();
-
+    expect(within(leftRegion).getByText('#NH-16-CAL')).toBeInTheDocument();
+    expect(within(leftRegion).getByText('In Transit')).toBeInTheDocument();
     expect(
-      within(kpiRegion).getByText('At-Risk (RTA < RTT)'),
+      within(leftRegion).getByText('4.26 mi / 2h 15 min / 12:45 PM'),
     ).toBeInTheDocument();
-    expect(within(kpiRegion).getByText('2')).toBeInTheDocument();
-
     expect(
-      within(kpiRegion).getByText('Active Freeze / Tamper Locks'),
+      within(leftRegion).getByText('Bhubaneswar Hub → Cuttack Hospital'),
     ).toBeInTheDocument();
-    expect(within(kpiRegion).getByText('1')).toBeInTheDocument();
-
-    expect(
-      within(kpiRegion).getByText('Modeled Loss Prevented (₹)'),
-    ).toBeInTheDocument();
-    expect(within(kpiRegion).getByText('₹26.40L / mo')).toBeInTheDocument();
-    expect(within(kpiRegion).getByText(/₹93\.59L/)).toBeInTheDocument();
+    expect(within(leftRegion).getByText('98%')).toBeInTheDocument();
+    expect(within(leftRegion).getByText('Suresh Patnaik')).toBeInTheDocument();
   });
 
-  it('navigates to /pre-dispatch when clicking + New Pre-Dispatch Check', async () => {
+  it('renders right-column Cold-Chain Metrics and navigates to /pre-dispatch on Pre-Dispatch Gate click', async () => {
     await renderControlTower();
 
-    const ctaButton = screen.getByRole('button', {
-      name: /\+ New Pre-Dispatch Check/i,
+    const metricsRegion = screen.getByRole('region', {
+      name: /Safe Cold-Chain Metrics/i,
     });
-    fireEvent.click(ctaButton);
+
+    expect(
+      within(metricsRegion).getByText('24h Pre-Dispatch Gate'),
+    ).toBeInTheDocument();
+    expect(within(metricsRegion).getByText('Safe To Go')).toBeInTheDocument();
+    expect(within(metricsRegion).getByText('70/75L Coolant')).toBeInTheDocument();
+    expect(within(metricsRegion).getByText('93.3%')).toBeInTheDocument();
+    expect(within(metricsRegion).getByText('2,850 RPM')).toBeInTheDocument();
+    expect(within(metricsRegion).getByText('Active Cooling')).toBeInTheDocument();
+    expect(
+      within(metricsRegion).getByText('Route Temp / 2-8°C Limit'),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      within(metricsRegion).getByRole('button', {
+        name: /24h Pre-Dispatch Gate/i,
+      }),
+    );
 
     expect(screen.getByTestId('pre-dispatch-destination')).toBeInTheDocument();
     expect(screen.getByTestId('probe-pathname')).toHaveTextContent(
@@ -124,105 +133,63 @@ describe('ControlTowerPage', () => {
     );
   });
 
-  it('navigates to /shipments/:id and updates activeShipmentId when clicking a shipment card in the feed', async () => {
+  it('renders Distribution Map (Eastern India) with "2,561 shipments" tooltip and toggles Mapbox GIS view', async () => {
     await renderControlTower();
 
-    const feedRegion = screen.getByRole('region', {
-      name: /Live Shipment Feed/i,
-    });
-
-    const targetCard = within(feedRegion).getByRole('button', {
-      name: /SHP-NH19-002/i,
-    });
-    expect(within(targetCard).getByText('LOT-ADA-2026-411')).toBeInTheDocument();
-    expect(within(targetCard).getByText('Adalimumab')).toBeInTheDocument();
-    expect(within(targetCard).getByText('NH-19')).toBeInTheDocument();
     expect(
-      within(targetCard).getByText(/Kolkata Central Pharma CFA → Patna Pharma CFA/i),
+      screen.getByText('Distribution Map (Eastern India)'),
     ).toBeInTheDocument();
-    expect(within(targetCard).getByText(/48\.5h \/ 14\.0h/)).toBeInTheDocument();
-    expect(within(targetCard).getByText('SAFE')).toBeInTheDocument();
-
-    fireEvent.click(targetCard);
-
     expect(
-      screen.getByTestId('shipment-route-destination'),
-    ).toHaveTextContent('Route Shipment: SHP-NH19-002');
-    expect(
-      screen.getByTestId('shipment-route-destination'),
-    ).toHaveTextContent('Active Context: SHP-NH19-002');
-    expect(screen.getByTestId('probe-pathname')).toHaveTextContent(
-      '/shipments/SHP-NH19-002',
-    );
-  });
+      screen.getByTestId('distribution-map-tooltip'),
+    ).toHaveTextContent('2,561 shipments');
 
-  it('navigates to /shipments/:id and updates activeShipmentId when clicking a map marker', async () => {
-    await renderControlTower();
-
+    fireEvent.click(screen.getByRole('button', { name: /Mapbox GIS/i }));
     const markerButton = screen.getByTestId('map-marker-SHP-NH16-004');
     fireEvent.click(markerButton);
 
     expect(
       screen.getByTestId('shipment-route-destination'),
     ).toHaveTextContent('Route Shipment: SHP-NH16-004');
-    expect(
-      screen.getByTestId('shipment-route-destination'),
-    ).toHaveTextContent('Active Context: SHP-NH16-004');
   });
 
-  it('filters the live shipment feed using quick filter pills (All, Locked, At-Risk, Safe)', async () => {
+  it('renders Live Shipment Log table with #A-BB84610 highlight row and interactive order tabs', async () => {
     await renderControlTower();
 
-    const feedRegion = screen.getByRole('region', {
-      name: /Live Shipment Feed/i,
+    const logRegion = screen.getByRole('region', {
+      name: /Live Shipment Log/i,
     });
 
-    expect(
-      within(feedRegion).getByRole('button', { name: /SHP-NH16-001/i }),
-    ).toBeInTheDocument();
-    expect(
-      within(feedRegion).getByRole('button', { name: /SHP-NH16-004/i }),
-    ).toBeInTheDocument();
+    expect(within(logRegion).getByText('#A-BB84610')).toBeInTheDocument();
+    expect(within(logRegion).getByText('Bhubaneswar, IN')).toBeInTheDocument();
+    expect(within(logRegion).getByText('2.4°C Safe')).toBeInTheDocument();
+    expect(within(logRegion).getAllByText('On Time').length).toBeGreaterThan(0);
 
-    fireEvent.click(within(feedRegion).getByRole('button', { name: /^Locked/i }));
     expect(
-      within(feedRegion).getByRole('button', { name: /SHP-NH16-004/i }),
-    ).toBeInTheDocument();
-    expect(
-      within(feedRegion).queryByRole('button', { name: /SHP-NH16-001/i }),
-    ).not.toBeInTheDocument();
-
-    fireEvent.click(within(feedRegion).getByRole('button', { name: /^At-Risk/i }));
-    expect(
-      within(feedRegion).getByRole('button', { name: /SHP-NH16-001/i }),
-    ).toBeInTheDocument();
-    expect(
-      within(feedRegion).queryByRole('button', { name: /SHP-NH16-004/i }),
-    ).not.toBeInTheDocument();
-
-    fireEvent.click(within(feedRegion).getByRole('button', { name: /^Safe/i }));
-    expect(
-      within(feedRegion).getByRole('button', { name: /SHP-NH19-002/i }),
-    ).toBeInTheDocument();
-    expect(
-      within(feedRegion).queryByRole('button', { name: /SHP-NH16-001/i }),
-    ).not.toBeInTheDocument();
-
-    fireEvent.click(within(feedRegion).getByRole('button', { name: /^All/i }));
-    expect(
-      within(feedRegion).getByRole('button', { name: /SHP-NH16-001/i }),
-    ).toBeInTheDocument();
-    expect(
-      within(feedRegion).getByRole('button', { name: /SHP-NH16-004/i }),
-    ).toBeInTheDocument();
+      within(logRegion).getByRole('tab', { name: '264' }),
+    ).toHaveAttribute('aria-selected', 'true');
+    const completedTab = within(logRegion).getByRole('tab', {
+      name: 'Completed 138',
+    });
+    fireEvent.click(completedTab);
+    expect(completedTab).toHaveAttribute('aria-selected', 'true');
+    expect(within(logRegion).queryByText('#A-BB84610')).not.toBeInTheDocument();
   });
 
-  it('gives the CorridorMap wrapper an explicit mobile/tablet height (h-[460px]) below lg breakpoint', async () => {
+  it('updates Route Status when clicking a truck in the bottom fleet carousel', async () => {
     await renderControlTower();
 
-    const mapWrapper = screen.getByTestId('mock-corridor-map').parentElement;
-    expect(mapWrapper).not.toBeNull();
-    expect(mapWrapper).toHaveClass('h-[460px]', 'lg:h-[calc(100vh-17.5rem)]');
-    expect(mapWrapper).not.toHaveClass('min-h-[420px]');
+    const fleetRegion = screen.getByRole('region', {
+      name: /Active Cold-Chain Fleet Carousel/i,
+    });
+
+    const insulinTruck = within(fleetRegion).getByRole('button', {
+      name: /#B-AC64131/i,
+    });
+    fireEvent.click(insulinTruck);
+
+    expect(screen.getByText('#NH-19-PAT')).toBeInTheDocument();
+    expect(
+      screen.getByText('Kolkata Hub → Patna Pharma CFA'),
+    ).toBeInTheDocument();
   });
 });

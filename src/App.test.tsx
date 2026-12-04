@@ -57,20 +57,20 @@ vi.mock('react-map-gl/mapbox', () => {
 });
 
 describe('TX-BPH-02 BioShield East workspace smoke test', () => {
-  it('renders the TX-BPH-02 BioShield East shell root and live ControlTowerPage', async () => {
+  it('renders the Moveon. shell root and live ControlTowerPage', async () => {
     render(<App initialMode="REPLAY" />);
 
     await waitFor(() => {
       expect(screen.getByLabelText(/pending quarantine/i)).toBeInTheDocument();
     });
 
-    expect(screen.getByText(/TX-BPH-02 BioShield East/i)).toBeInTheDocument();
+    expect(screen.getByText(/Anna Torres/i)).toBeInTheDocument();
     expect(
-      screen.getByRole('heading', { name: /Live Control Tower/i }),
+      screen.getByRole('heading', { name: /Moveon Cold-Chain Control Tower/i }),
     ).toBeInTheDocument();
-    expect(screen.getByText('Active Shipments')).toBeInTheDocument();
+    expect(screen.getByText('24h Pre-Dispatch Gate')).toBeInTheDocument();
     expect(
-      screen.getByRole('region', { name: /Live Shipment Feed/i }),
+      screen.getByRole('region', { name: /Live Shipment Log/i }),
     ).toBeInTheDocument();
   });
 

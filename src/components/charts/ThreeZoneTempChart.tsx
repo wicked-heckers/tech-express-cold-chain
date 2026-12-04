@@ -12,9 +12,8 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import type { ExcursionSegment, TelemetryPoint } from '../../api/types';
+import type { TelemetryPoint } from '../../api/types';
 import { cn } from '../../lib/cn';
-import { utcIsoToIstHHMM } from '../../lib/hashChain';
 
 /** Props for the {@link ThreeZoneTempChart} multi-zone thermal telemetry component. */
 export interface ThreeZoneTempChartProps {
@@ -22,12 +21,6 @@ export interface ThreeZoneTempChartProps {
   series: TelemetryPoint[];
   /** Whether irreversible <0°C freeze lockout has been triggered. */
   hardFreezeLockout: boolean;
-  /** Contiguous spike/change highlight bands rendered via Recharts <ReferenceArea>. */
-  highlightedSegments?: ExcursionSegment[];
-  /** Optional index of currently focused highlight segment. */
-  selectedSegmentIndex?: number | null;
-  /** Optional labeled drug TOR ceiling temperature (°C) dashed reference line. */
-  torMaxTempC?: number;
   /** Controlled visibility state for the Roof Sol-Air (66.4°C) thermal stress curve. */
   showRoofSolAir?: boolean;
   /** Callback invoked when the Roof Sol-Air checkbox is toggled. */
@@ -138,31 +131,6 @@ export function ThreeZoneTempTooltip({
           </div>
         )}
       </dl>
-
-      {(point.anomalyType !== undefined ||
-        point.deltaCore1m !== undefined ||
-        point.ctAmps !== undefined) && (
-        <div className="mt-2 space-y-0.5 border-t border-slate-100 pt-1.5 text-[10.5px] text-slate-600 tabular-telemetry">
-          {point.anomalyType && point.anomalyType !== 'NONE' && (
-            <div className="font-bold text-[#DC2626]">
-              Event: {point.anomalyType.replaceAll('_', ' ')}
-            </div>
-          )}
-          <div className="flex items-center justify-between gap-4">
-            <span>
-              1m ΔT: {finiteOr(point.deltaCore1m, 0) >= 0 ? '+' : ''}
-              {finiteOr(point.deltaCore1m, 0).toFixed(2)}°C
-            </span>
-            <span>
-              Slope: {finiteOr(point.rollingSlope5m, 0).toFixed(2)}°C/m
-            </span>
-          </div>
-          <div className="flex items-center justify-between gap-4">
-            <span>CT: {finiteOr(point.ctAmps, 0).toFixed(1)}A</span>
-            <span>IMU: {finiteOr(point.peakShockG, 0).toFixed(1)}G</span>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -225,9 +193,6 @@ function computeYAxisScale(
 export function ThreeZoneTempChart({
   series,
   hardFreezeLockout,
-  highlightedSegments = [],
-  selectedSegmentIndex = null,
-  torMaxTempC,
   showRoofSolAir,
   onToggleRoofSolAir,
   className,
@@ -347,59 +312,6 @@ export function ThreeZoneTempChart({
               strokeOpacity={0}
             />
 
-            {highlightedSegments.map((seg, idx) => {
-              const rawX1 = seg.start_time_label_ist ?? utcIsoToIstHHMM(seg.start_ts_utc);
-              const rawX2 = seg.end_time_label_ist ?? utcIsoToIstHHMM(seg.end_ts_utc);
-              const firstLabel = series[0]?.timeLabel;
-              const lastLabel = series[series.length - 1]?.timeLabel;
-              if (!firstLabel || !lastLabel) {
-                return null;
-              }
-              const x1 = series.some((pt) => pt.timeLabel === rawX1)
-                ? rawX1
-                : rawX1 <= firstLabel && rawX2 >= firstLabel
-                  ? firstLabel
-                  : null;
-              const x2 = series.some((pt) => pt.timeLabel === rawX2)
-                ? rawX2
-                : rawX2 >= lastLabel && rawX1 <= lastLabel
-                  ? lastLabel
-                  : null;
-              if (!x1 || !x2) {
-                return null;
-              }
-              const isSelected = selectedSegmentIndex === idx;
-              const isDoor = seg.segment_type === 'BENIGN_DOOR_SPIKE';
-              return (
-                <ReferenceArea
-                  key={`${seg.start_ts_utc}-${seg.segment_type}-${idx}`}
-                  x1={x1}
-                  x2={x2}
-                  fill={seg.chart_color_hex}
-                  fillOpacity={isSelected ? 0.28 : isDoor ? 0.08 : 0.16}
-                  stroke={seg.chart_color_hex}
-                  strokeDasharray={isDoor ? '4 4' : undefined}
-                  strokeOpacity={isSelected ? 0.95 : 0.45}
-                />
-              );
-            })}
-
-            {typeof torMaxTempC === 'number' && torMaxTempC > 8 && (
-              <ReferenceLine
-                y={torMaxTempC}
-                stroke="#D97706"
-                strokeDasharray="4 4"
-                strokeWidth={1.5}
-                label={{
-                  value: `TOR Ceiling (${torMaxTempC}°C)`,
-                  position: 'insideTopRight',
-                  fill: '#D97706',
-                  fontSize: 10,
-                  fontWeight: 700,
-                }}
-              />
-            )}
-
             <ReferenceLine
               y={0}
               stroke="#DC2626"
@@ -408,7 +320,8 @@ export function ThreeZoneTempChart({
               label={{
                 value: '0°C Hard Freeze Lockout',
                 position: 'insideTopLeft',
-                dy: -6,
+                dy: -14,
+                dx: 4,
                 fill: '#DC2626',
                 fontSize: 11,
                 fontWeight: 700,

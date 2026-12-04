@@ -90,31 +90,31 @@ describe('AppShell and TopStatusBar', () => {
   it('renders brand header and all 5 navigation links in exact order with dynamic activeShipmentId', async () => {
     await renderShell('/');
 
-    const nav = screen.getByRole('navigation', { name: /primary/i });
-    expect(screen.getByText('TX-BPH-02 BioShield East')).toBeInTheDocument();
-    expect(screen.getByText(/Eastern India Cold Chain/i)).toBeInTheDocument();
+    const nav = screen.getByRole('navigation', { name: /primary navigation/i });
+    expect(screen.getByText(/Moveon/i)).toBeInTheDocument();
+    expect(screen.getByText(/Anna Torres/i)).toBeInTheDocument();
+    expect(screen.getByText('Admin')).toBeInTheDocument();
 
     const links = within(nav).getAllByRole('link');
     expect(links).toHaveLength(5);
 
-    expect(links[0]).toHaveTextContent('Live Control Tower');
+    expect(links[0]).toHaveTextContent('Control Tower');
     expect(links[0]).toHaveAttribute('href', '/');
 
-    expect(links[1]).toHaveTextContent('T-24h Pre-Dispatch Gate');
+    expect(links[1]).toHaveTextContent('Pre-Dispatch');
     expect(links[1]).toHaveAttribute('href', '/pre-dispatch');
 
-    expect(links[2]).toHaveTextContent('Red-Team Simulator');
+    expect(links[2]).toHaveTextContent('Simulator');
     expect(links[2]).toHaveAttribute('href', '/shipments/SHP-NH16-001');
 
-    expect(links[3]).toHaveTextContent('QA & GxP Audit Trail');
+    expect(links[3]).toHaveTextContent('QA Audit');
     expect(links[3]).toHaveAttribute('href', '/qa-audit');
     expect(
       within(links[3]).getByLabelText(/pending quarantine/i),
     ).toHaveTextContent('2');
 
-    expect(links[4]).toHaveTextContent('Unit Economics & ROI');
+    expect(links[4]).toHaveTextContent('Economics');
     expect(links[4]).toHaveAttribute('href', '/analytics');
-    expect(links[4]).toHaveTextContent('ROI');
 
     fireEvent.click(
       screen.getByRole('button', { name: 'Switch Active Shipment' }),
@@ -122,17 +122,17 @@ describe('AppShell and TopStatusBar', () => {
     expect(links[2]).toHaveAttribute('href', '/shipments/SHP-NH19-042');
   });
 
-  it('highlights the active route link with emerald clinical accent', async () => {
+  it('highlights the active route link with crisp white glassmorphic pill', async () => {
     await renderShell('/pre-dispatch');
 
     const preDispatchLink = screen.getByRole('link', {
-      name: /T-24h Pre-Dispatch Gate/i,
+      name: /Pre-Dispatch/i,
     });
     expect(preDispatchLink).toHaveAttribute('aria-current', 'page');
-    expect(preDispatchLink.className).toContain('border-emerald-500');
+    expect(preDispatchLink.className).toContain('bg-white');
 
     const controlTowerLink = screen.getByRole('link', {
-      name: /Live Control Tower/i,
+      name: /Control Tower/i,
     });
     expect(controlTowerLink).not.toHaveAttribute('aria-current', 'page');
   });
@@ -223,7 +223,7 @@ describe('AppShell and TopStatusBar', () => {
 
   it('renders all 5 routes via AppRoutes and redirects unknown routes to /', async () => {
     const routesToCheck: Array<{ path: string; heading: RegExp }> = [
-      { path: '/', heading: /Live Control Tower/i },
+      { path: '/', heading: /Moveon Cold-Chain Control Tower/i },
       { path: '/pre-dispatch', heading: /T-24h Pre-Dispatch Gate/i },
       { path: '/shipments/SHP-NH16-001', heading: /Red-Team Simulator/i },
       { path: '/qa-audit', heading: /QA Disposition & GxP Audit Trail/i },
@@ -264,7 +264,7 @@ describe('AppShell and TopStatusBar', () => {
     });
 
     expect(
-      screen.getByRole('heading', { name: /Live Control Tower/i }),
+      screen.getByRole('heading', { name: /Moveon Cold-Chain Control Tower/i }),
     ).toBeInTheDocument();
     unmount();
   });
