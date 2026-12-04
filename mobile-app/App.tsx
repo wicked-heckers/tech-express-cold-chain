@@ -56,11 +56,16 @@ function getDefaultApiUrl(): string {
   const scriptUrl: string | undefined = NativeModules?.SourceCode?.scriptURL;
   if (scriptUrl) {
     const match = scriptUrl.match(/^https?:\/\/([^/:]+)/);
-    if (match && match[1] && match[1] !== 'localhost' && match[1] !== '127.0.0.1') {
-      return `http://${match[1]}:8080`;
+    const host = match?.[1];
+    // Only use scriptURL host if it is a private LAN IP (ignore exp.direct / ngrok tunnel hosts)
+    if (
+      host &&
+      /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)
+    ) {
+      return `http://${host}:8080`;
     }
   }
-  return Platform.OS === 'android' ? 'http://10.0.2.2:8080' : 'http://localhost:8080';
+  return 'http://192.168.29.131:8080';
 }
 
 const DEFAULT_API_URL = getDefaultApiUrl();
