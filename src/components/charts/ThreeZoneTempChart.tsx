@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import {
+  Area,
   CartesianGrid,
   ComposedChart,
   Legend,
@@ -250,10 +251,35 @@ export function ThreeZoneTempChart({
             data={series}
             margin={{ top: 14, right: 16, left: 6, bottom: 8 }}
           >
+            <defs>
+              <linearGradient id="coreThermalGlow" x1="0" y1="0" x2="0" y2="1">
+                <stop
+                  offset="0%"
+                  stopColor={hardFreezeLockout ? '#DC2626' : '#0f172a'}
+                  stopOpacity={0.14}
+                />
+                <stop
+                  offset="100%"
+                  stopColor={hardFreezeLockout ? '#DC2626' : '#0f172a'}
+                  stopOpacity={0.01}
+                />
+              </linearGradient>
+            </defs>
+
             <CartesianGrid
               strokeDasharray="3 3"
               stroke="#e2e8f0"
               vertical={false}
+            />
+
+            <Area
+              type="monotone"
+              dataKey="glycolCoreC"
+              stroke="none"
+              fill="url(#coreThermalGlow)"
+              legendType="none"
+              tooltipType="none"
+              isAnimationActive={false}
             />
 
             <ReferenceArea

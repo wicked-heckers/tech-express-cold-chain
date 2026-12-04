@@ -524,34 +524,35 @@ export function PreDispatchGatePage() {
             </div>
           )}
 
-          {/* 2. Gate Verdict Banner */}
+          {/* 2. Gate Verdict Banner + Visual Thermal Survival Runway */}
           <div
             data-testid="gate-verdict-banner"
             className={cn(
-              'rounded-xl border-2 p-4 shadow-xs transition-colors',
+              'rounded-2xl border p-5 shadow-sm transition-all duration-300',
               isCleared
-                ? 'border-[#059669] bg-emerald-50/90 text-emerald-950'
-                : 'border-[#DC2626] bg-red-50/95 text-red-950',
+                ? 'border-emerald-300 bg-gradient-to-br from-emerald-50/90 via-white to-emerald-50/40 text-emerald-950'
+                : 'border-red-300 bg-gradient-to-br from-red-50/90 via-white to-red-50/40 text-red-950',
             )}
           >
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="flex items-start gap-3">
-                {isCleared ? (
-                  <CheckCircle2
-                    className="mt-0.5 h-6 w-6 shrink-0 text-[#059669]"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <ShieldAlert
-                    className="mt-0.5 h-6 w-6 shrink-0 text-[#DC2626]"
-                    aria-hidden="true"
-                  />
-                )}
+                <div
+                  className={cn(
+                    'flex h-10 w-10 items-center justify-center rounded-xl shrink-0',
+                    isCleared ? 'bg-emerald-100 text-[#059669]' : 'bg-red-100 text-[#DC2626]',
+                  )}
+                >
+                  {isCleared ? (
+                    <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+                  ) : (
+                    <ShieldAlert className="h-5 w-5" aria-hidden="true" />
+                  )}
+                </div>
                 <div>
                   <div className="flex items-center gap-2">
                     <span
                       className={cn(
-                        'text-lg font-bold tracking-tight',
+                        'text-lg font-extrabold tracking-tight',
                         isCleared ? 'text-[#059669]' : 'text-[#DC2626]',
                       )}
                     >
@@ -562,20 +563,20 @@ export function PreDispatchGatePage() {
                           : evaluation.verdictTitle}
                     </span>
                     {isEvaluating && (
-                      <span className="rounded bg-white/80 px-2 py-0.5 text-[11px] font-mono font-medium text-slate-600">
+                      <span className="rounded-full bg-white/90 px-2.5 py-0.5 text-[11px] font-mono font-medium text-slate-600 shadow-2xs">
                         Recalculating…
                       </span>
                     )}
                   </div>
-                  <p className="tabular-telemetry mt-1 text-sm font-semibold text-slate-900">
+                  <p className="tabular-telemetry mt-0.5 text-sm font-semibold text-slate-800">
                     {evaluation.verdictDetail}
                   </p>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                <div className="rounded-lg border border-slate-200/90 bg-white px-2.5 py-1.5">
-                  <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                <div className="rounded-xl border border-slate-200/80 bg-white px-3 py-1.5 shadow-2xs">
+                  <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                     RTA_low
                   </span>
                   <span
@@ -590,8 +591,8 @@ export function PreDispatchGatePage() {
                   </span>
                 </div>
 
-                <div className="rounded-lg border border-slate-200/90 bg-white px-2.5 py-1.5">
-                  <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                <div className="rounded-xl border border-slate-200/80 bg-white px-3 py-1.5 shadow-2xs">
+                  <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                     RTT_high + Buffer
                   </span>
                   <span className="tabular-telemetry text-sm font-bold text-slate-900">
@@ -603,11 +604,83 @@ export function PreDispatchGatePage() {
               </div>
             </div>
 
+            {/* Visual Survival Runway Comparison */}
+            {(() => {
+              const scaleMax = Math.max(60, evaluation.rtaLowHours, requiredHours);
+              const boxPct = Math.min(100, Math.max(4, (evaluation.rtaLowHours / scaleMax) * 100));
+              const transitPct = Math.min(100, (evaluation.rttHighHours / scaleMax) * 100);
+              const bufferPct = Math.min(100 - transitPct, (evaluation.bufferHours / scaleMax) * 100);
+              const deltaHours = evaluation.rtaLowHours - requiredHours;
+
+              return (
+                <div className="mt-4 rounded-xl border border-slate-200/75 bg-white/90 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-semibold text-slate-700">
+                      Visual Cooling Runway vs. Trip Requirement
+                    </span>
+                    <span
+                      className={cn(
+                        'tabular-telemetry rounded-full px-2.5 py-0.5 font-bold',
+                        deltaHours >= 0
+                          ? 'bg-emerald-100 text-[#059669]'
+                          : 'bg-red-100 text-[#DC2626]',
+                      )}
+                    >
+                      {deltaHours >= 0
+                        ? `+${deltaHours.toFixed(1)}h Safety Surplus`
+                        : `−${Math.abs(deltaHours).toFixed(1)}h Cooling Shortfall`}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2 text-[11px]">
+                    <div className="grid grid-cols-12 items-center gap-2">
+                      <span className="col-span-3 font-medium text-slate-600 truncate">
+                        Box Holds
+                      </span>
+                      <div className="col-span-7 h-2.5 overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className={cn(
+                            'h-full rounded-full transition-all duration-500 ease-out',
+                            isCleared ? 'bg-[#059669]' : 'bg-[#DC2626]',
+                          )}
+                          style={{ width: `${boxPct}%` }}
+                        />
+                      </div>
+                      <span className="col-span-2 text-right font-bold tabular-telemetry text-slate-900">
+                        {evaluation.rtaLowHours.toFixed(1)}h
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-12 items-center gap-2">
+                      <span className="col-span-3 font-medium text-slate-600 truncate">
+                        Trip + Buffer
+                      </span>
+                      <div className="col-span-7 flex h-2.5 overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className="h-full bg-slate-700 transition-all duration-500"
+                          style={{ width: `${transitPct}%` }}
+                          title={`Transit: ${evaluation.rttHighHours.toFixed(1)}h`}
+                        />
+                        <div
+                          className="h-full bg-amber-400 transition-all duration-500"
+                          style={{ width: `${bufferPct}%` }}
+                          title={`Safety Buffer: ${evaluation.bufferHours.toFixed(1)}h`}
+                        />
+                      </div>
+                      <span className="col-span-2 text-right font-bold tabular-telemetry text-slate-700">
+                        {requiredHours.toFixed(1)}h
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* 4. One-Click Fix Buttons (shown when blocked and NABL is valid) */}
             {!isCleared && !nablLockActive && (
-              <div className="mt-4 flex flex-wrap items-center gap-2.5 border-t border-red-200/80 pt-3">
-                <span className="text-xs font-semibold uppercase tracking-wider text-red-900">
-                  One-Click Gate Fixes:
+              <div className="mt-4 flex flex-wrap items-center gap-2.5 border-t border-red-200/60 pt-3">
+                <span className="text-xs font-bold uppercase tracking-wider text-red-900">
+                  Quick Fixes:
                 </span>
 
                 <button
@@ -615,10 +688,10 @@ export function PreDispatchGatePage() {
                   disabled={packagingTier === 'vip_pcm_5c'}
                   onClick={() => setPackagingTier('vip_pcm_5c')}
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold shadow-xs transition-colors',
+                    'inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold shadow-xs transition-all duration-200',
                     packagingTier === 'vip_pcm_5c'
                       ? 'cursor-not-allowed bg-slate-200 text-slate-500'
-                      : 'cursor-pointer bg-[#059669] text-white hover:bg-emerald-700',
+                      : 'cursor-pointer bg-[#059669] text-white hover:bg-emerald-700 hover:-translate-y-0.5',
                   )}
                 >
                   <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -630,10 +703,10 @@ export function PreDispatchGatePage() {
                   disabled={departureWindow === 'overnight'}
                   onClick={() => setDepartureWindow('overnight')}
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold shadow-xs transition-colors',
+                    'inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold shadow-xs transition-all duration-200',
                     departureWindow === 'overnight'
                       ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400'
-                      : 'cursor-pointer border-slate-300 bg-white text-slate-900 hover:bg-slate-50',
+                      : 'cursor-pointer border-slate-300 bg-white text-slate-900 hover:bg-slate-50 hover:-translate-y-0.5',
                   )}
                 >
                   <Moon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -643,11 +716,12 @@ export function PreDispatchGatePage() {
             )}
           </div>
 
-          {/* 3. Holdover Comparison Bar Chart */}
+          {/* 3. Interactive Holdover Comparison Bar Chart */}
           <HoldoverBarChart
             data={evaluation.holdoverComparison}
             selectedTierId={packagingTier}
             requiredHours={requiredHours}
+            onSelectTier={setPackagingTier}
           />
 
           {/* 5. Dispatch CTA */}

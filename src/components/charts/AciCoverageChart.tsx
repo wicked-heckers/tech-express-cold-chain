@@ -98,7 +98,9 @@ export function AciCoverageChart({ aci, className }: AciCoverageChartProps) {
         <span className="text-xs font-bold tracking-tight text-slate-900">
           AI Forecast Reliability Under Weather Shifts
         </span>
-        <span className="text-[11px] text-slate-500">Higher % = Safer Margins</span>
+        <span className="tabular-telemetry rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10.5px] font-bold text-[#059669]">
+          +{(aci.aciCoveragePct - aci.staticSplitConformalPct).toFixed(1)}% ACI Edge
+        </span>
       </div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div

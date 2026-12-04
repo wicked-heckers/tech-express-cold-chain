@@ -14,6 +14,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  LabelList,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -605,10 +606,21 @@ export function UnitEconomicsPage() {
                 <Bar
                   dataKey="alertsPerMonth"
                   name="Alerts / Month"
-                  radius={[6, 6, 0, 0]}
+                  radius={[8, 8, 0, 0]}
                   barSize={72}
                   isAnimationActive={false}
                 >
+                  <LabelList
+                    dataKey="alertsPerMonth"
+                    position="top"
+                    formatter={(val) => `${val}/mo`}
+                    style={{
+                      fill: '#0f172a',
+                      fontSize: '12px',
+                      fontFamily: 'var(--font-mono)',
+                      fontWeight: 700,
+                    }}
+                  />
                   {alertChartData.map((entry) => (
                     <Cell key={entry.id} fill={entry.color} />
                   ))}

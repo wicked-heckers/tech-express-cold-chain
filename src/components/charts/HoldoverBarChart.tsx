@@ -1,9 +1,10 @@
-import { AlertTriangle, CheckCircle2, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, MousePointerClick } from 'lucide-react';
 import {
   Bar,
   BarChart,
   CartesianGrid,
   Cell,
+  LabelList,
   Legend,
   ReferenceLine,
   ResponsiveContainer,
@@ -22,6 +23,8 @@ export interface HoldoverBarChartProps {
   selectedTierId?: PackagingTierId;
   /** Safe dispatch gate threshold in hours (e.g., 24.0h = 18.0h Transit + 6.0h Buffer). */
   requiredHours?: number;
+  /** Optional click callback allowing direct packaging tier selection from bars. */
+  onSelectTier?: (tierId: PackagingTierId) => void;
   /** Optional additional class names for the outer container. */
   className?: string;
 }
@@ -124,16 +127,22 @@ export function HoldoverBarChart({
   data,
   selectedTierId,
   requiredHours,
+  onSelectTier,
   className,
 }: HoldoverBarChartProps) {
   const selectedRow = data.find((row) => row.tierId === selectedTierId);
   const hasSelection = Boolean(selectedTierId);
+  const selectedBelowGate =
+    selectedRow &&
+    requiredHours !== undefined &&
+    selectedRow.easternIndia52CHours < requiredHours;
+  const SelectedIcon = selectedBelowGate ? AlertTriangle : CheckCircle2;
 
   if (data.length === 0) {
     return (
       <div
         className={cn(
-          'flex h-[260px] flex-col items-center justify-center rounded-xl border border-slate-200 bg-white p-4 text-center',
+          'flex h-[260px] flex-col items-center justify-center surface-card p-4 text-center',
           className,
         )}
       >
@@ -147,61 +156,60 @@ export function HoldoverBarChart({
   return (
     <section
       aria-label="ISTA 7D vs Eastern India Van Thermal Holdover Comparison"
-      className={cn(
-        'rounded-xl border border-slate-200 bg-white p-4 shadow-xs',
-        className,
-      )}
+      className={cn('surface-card p-4.5', className)}
     >
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
-            <span>
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-sm font-bold tracking-tight text-slate-950">
+              Box Survival: Standard Lab (35°C) vs. Real Indian Van (52°C)
+            </h3>
+            {onSelectTier && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                <MousePointerClick className="h-3 w-3 text-slate-500" aria-hidden="true" />
+                Click any bar to test
+              </span>
+            )}
+          </div>
+          <p className="text-[11.5px] text-slate-500">
+            <span className="font-semibold text-[#D97706]">
               34.5%–38.4% holdover collapse under 52°C Eastern India van ambient
+            </span>{' '}
+            ·{' '}
+            <span className="font-semibold text-[#059669]">
+              VIP + +5°C PCM survives 59.6h
             </span>
-          </div>
-
-          <div className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-900">
-            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#059669]" />
-            <span>VIP + +5°C PCM survives 59.6h</span>
-          </div>
+          </p>
         </div>
 
-        {selectedRow && (() => {
-          const selectedBelowGate =
-            requiredHours !== undefined &&
-            selectedRow.easternIndia52CHours < requiredHours;
-          const SelectedIcon = selectedBelowGate ? AlertTriangle : CheckCircle2;
-
-          return (
-            <div
-              data-testid="selected-tier-summary"
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold',
-                selectedBelowGate
-                  ? 'border-red-200 bg-red-50 text-[#DC2626]'
-                  : 'border-slate-300 bg-slate-100 text-slate-900',
-              )}
-            >
-              <SelectedIcon className="h-3.5 w-3.5 shrink-0" />
-              <span>
-                Selected Tier: {selectedRow.tierLabel} (
-                <span className="tabular-telemetry">
-                  {selectedRow.easternIndia52CHours.toFixed(1)}h
-                </span>
-                )
+        {selectedRow && (
+          <div
+            data-testid="selected-tier-summary"
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold shrink-0',
+              selectedBelowGate
+                ? 'border-red-200 bg-red-50 text-[#DC2626]'
+                : 'border-emerald-200 bg-emerald-50 text-[#059669]',
+            )}
+          >
+            <SelectedIcon className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              Selected Tier: {selectedRow.tierLabel} (
+              <span className="tabular-telemetry">
+                {selectedRow.easternIndia52CHours.toFixed(1)}h
               </span>
-            </div>
-          );
-        })()}
+              )
+            </span>
+          </div>
+        )}
       </div>
 
       <div className="w-full">
-        <ResponsiveContainer width="100%" height={260}>
+        <ResponsiveContainer width="100%" height={270}>
           <BarChart
             data={data}
-            margin={{ top: 14, right: 16, left: 10, bottom: 22 }}
-            barGap={4}
+            margin={{ top: 22, right: 16, left: 10, bottom: 22 }}
+            barGap={5}
             barCategoryGap="22%"
           >
             <CartesianGrid
@@ -265,8 +273,15 @@ export function HoldoverBarChart({
               dataKey="ista35CHours"
               name="ISTA 7D Summer (35°C)"
               fill="#64748b"
-              radius={[4, 4, 0, 0]}
+              radius={[6, 6, 0, 0]}
               isAnimationActive={false}
+              className={onSelectTier ? 'cursor-pointer' : undefined}
+              onClick={(barData) => {
+                const payload = barData?.payload as HoldoverComparisonRow | undefined;
+                if (payload && onSelectTier) {
+                  onSelectTier(payload.tierId);
+                }
+              }}
             >
               {data.map((entry) => {
                 const isSelected = entry.tierId === selectedTierId;
@@ -274,7 +289,7 @@ export function HoldoverBarChart({
                   <Cell
                     key={`ista-${entry.tierId}`}
                     fill="#64748b"
-                    fillOpacity={hasSelection && !isSelected ? 0.55 : 1}
+                    fillOpacity={hasSelection && !isSelected ? 0.45 : 0.9}
                     stroke={isSelected ? '#0f172a' : 'none'}
                     strokeWidth={isSelected ? 2 : 0}
                   />
@@ -286,9 +301,27 @@ export function HoldoverBarChart({
               dataKey="easternIndia52CHours"
               name="Eastern India Van (52°C)"
               fill="#059669"
-              radius={[4, 4, 0, 0]}
+              radius={[6, 6, 0, 0]}
               isAnimationActive={false}
+              className={onSelectTier ? 'cursor-pointer' : undefined}
+              onClick={(barData) => {
+                const payload = barData?.payload as HoldoverComparisonRow | undefined;
+                if (payload && onSelectTier) {
+                  onSelectTier(payload.tierId);
+                }
+              }}
             >
+              <LabelList
+                dataKey="easternIndia52CHours"
+                position="top"
+                formatter={(val) => `${Number(val).toFixed(1)}h`}
+                style={{
+                  fill: '#0f172a',
+                  fontSize: '10.5px',
+                  fontFamily: 'var(--font-mono)',
+                  fontWeight: 700,
+                }}
+              />
               {data.map((entry) => {
                 const isSelected = entry.tierId === selectedTierId;
                 const isBelowGate =
@@ -300,7 +333,7 @@ export function HoldoverBarChart({
                   <Cell
                     key={`india52-${entry.tierId}`}
                     fill={barFill}
-                    fillOpacity={hasSelection && !isSelected ? 0.65 : 1}
+                    fillOpacity={hasSelection && !isSelected ? 0.6 : 1}
                     stroke={isSelected ? '#0f172a' : 'none'}
                     strokeWidth={isSelected ? 2 : 0}
                   />
@@ -314,9 +347,11 @@ export function HoldoverBarChart({
                 stroke="#DC2626"
                 strokeDasharray="4 4"
                 strokeWidth={2}
+                ifOverflow="extendDomain"
                 label={{
                   value: `${requiredHours}h Gate`,
-                  position: 'insideTopRight',
+                  position: 'insideTopLeft',
+                  dy: -6,
                   fill: '#DC2626',
                   fontSize: 11,
                   fontWeight: 700,

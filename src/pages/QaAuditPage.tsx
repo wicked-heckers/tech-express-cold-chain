@@ -170,7 +170,7 @@ export function QaAuditPage() {
       selectedShipmentId !== null &&
       !qaQueue.some((item) => item.shipmentId === selectedShipmentId);
 
-    if (justHydrated || selectedRemoved) {
+    if ((justHydrated && selectedShipmentId === null) || selectedRemoved) {
       setSelection(resolveInitialSelection(qaQueue, activeShipmentId));
     }
   }, [qaQueue, lane2Items, activeShipmentId, selectedShipmentId]);

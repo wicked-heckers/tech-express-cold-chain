@@ -158,7 +158,7 @@ export function ControlTowerPage() {
         </div>
       )}
 
-      {/* Top 4 Minimalist KPI Cards */}
+      {/* Top 4 Minimalist KPI Cards with Micro-Infographics */}
       <section
         aria-label="Network KPI overview"
         className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5"
@@ -172,11 +172,34 @@ export function ControlTowerPage() {
               <Truck className="h-3.5 w-3.5" aria-hidden="true" />
             </span>
           </div>
-          <p className="mt-2 text-2xl font-bold tracking-tight text-slate-900 tabular-telemetry">
+          <p className="mt-1.5 text-2xl font-bold tracking-tight text-slate-900 tabular-telemetry">
             {kpis.activeShipments}
           </p>
-          <p className="mt-1 text-[11px] text-slate-400 truncate">
-            3 active Eastern India lanes
+          <div className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-slate-100 gap-0.5">
+            <div
+              className="h-full rounded-full bg-[#059669]"
+              style={{
+                width: `${(filterCounts.SAFE / Math.max(1, shipments.length)) * 100}%`,
+              }}
+              title={`${filterCounts.SAFE} Safe`}
+            />
+            <div
+              className="h-full rounded-full bg-[#D97706]"
+              style={{
+                width: `${(filterCounts.AT_RISK / Math.max(1, shipments.length)) * 100}%`,
+              }}
+              title={`${filterCounts.AT_RISK} At-Risk`}
+            />
+            <div
+              className="h-full rounded-full bg-[#DC2626]"
+              style={{
+                width: `${(filterCounts.LOCKED / Math.max(1, shipments.length)) * 100}%`,
+              }}
+              title={`${filterCounts.LOCKED} Locked`}
+            />
+          </div>
+          <p className="mt-1 text-[10.5px] text-slate-400 truncate">
+            {filterCounts.SAFE} Safe · {filterCounts.AT_RISK} At-Risk · {filterCounts.LOCKED} Locked
           </p>
         </article>
 
@@ -189,11 +212,19 @@ export function ControlTowerPage() {
               <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
             </span>
           </div>
-          <p className="mt-2 text-2xl font-bold tracking-tight text-[#D97706] tabular-telemetry">
+          <p className="mt-1.5 text-2xl font-bold tracking-tight text-[#D97706] tabular-telemetry">
             {kpis.atRiskCount}
           </p>
-          <p className="mt-1 text-[11px] text-slate-400 truncate">
-            Holdover below transit horizon
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-amber-100/70">
+            <div
+              className="h-full rounded-full bg-[#D97706] transition-all duration-500"
+              style={{
+                width: `${Math.min(100, (kpis.atRiskCount / Math.max(1, shipments.length)) * 100)}%`,
+              }}
+            />
+          </div>
+          <p className="mt-1 text-[10.5px] text-slate-400 truncate">
+            Cooling ends before trip arrival
           </p>
         </article>
 
@@ -206,11 +237,19 @@ export function ControlTowerPage() {
               <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
             </span>
           </div>
-          <p className="mt-2 text-2xl font-bold tracking-tight text-[#DC2626] tabular-telemetry">
+          <p className="mt-1.5 text-2xl font-bold tracking-tight text-[#DC2626] tabular-telemetry">
             {kpis.freezeTamperCount}
           </p>
-          <p className="mt-1 text-[11px] text-slate-400 truncate">
-            Quarantine &amp; QA hold triggered
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-red-100/70">
+            <div
+              className="h-full rounded-full bg-[#DC2626] transition-all duration-500"
+              style={{
+                width: `${Math.min(100, (kpis.freezeTamperCount / Math.max(1, shipments.length)) * 100)}%`,
+              }}
+            />
+          </div>
+          <p className="mt-1 text-[10.5px] text-slate-400 truncate">
+            Requires human QA hold
           </p>
         </article>
 
@@ -223,11 +262,15 @@ export function ControlTowerPage() {
               <IndianRupee className="h-3.5 w-3.5" aria-hidden="true" />
             </span>
           </div>
-          <p className="mt-2 text-2xl font-bold tracking-tight text-[#059669] tabular-telemetry">
+          <p className="mt-1.5 text-2xl font-bold tracking-tight text-[#059669] tabular-telemetry">
             {kpis.modeledLossPreventedLabel}
           </p>
+          <div className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+            <div className="h-full w-[28%] bg-[#059669] rounded-l-full" title="Residual Loss (₹26.40L)" />
+            <div className="h-full w-[72%] bg-emerald-200/75 rounded-r-full" title="Exposure Prevented vs Black-Box ML" />
+          </div>
           <p
-            className="mt-1 text-[11px] text-emerald-700/80 truncate"
+            className="mt-1 text-[10.5px] text-emerald-700/80 truncate"
             title={kpis.residualVsBlackBoxLabel}
           >
             {kpis.residualVsBlackBoxLabel}
