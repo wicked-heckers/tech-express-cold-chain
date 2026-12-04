@@ -1110,6 +1110,82 @@ async def ingest_telemetry_api(
     return _attach_actuator_flags(result)
 
 
+class Node1NestedPayload(BaseModel):
+    """Nested BLE JSON payload forwarded from Node 1 (TX-BPH-02-CARGO)."""
+
+    seq: int | None = Field(default=None, ge=0)
+    air: float | None = Field(default=None, gt=-200.0, le=120.0, allow_inf_nan=False)
+    core: float | None = Field(default=None, gt=-200.0, le=120.0, allow_inf_nan=False)
+    ldr: int | None = Field(default=None, ge=0, le=1)
+    lite: int | None = Field(default=None, ge=0, le=1)
+
+
+class GatewayV1TelemetryPacket(BaseModel):
+    """Exact nested JSON contract sent by espcodes/esp2 to POST /api/v1/telemetry."""
+
+    gateway_id: str = Field(default="TX-BPH-02-GATEWAY", min_length=1, max_length=64)
+    ble_connected: bool = True
+    fan_current_a: float = Field(default=0.0, ge=0.0, le=100.0, allow_inf_nan=False)
+    reed_closed: int = Field(default=1, ge=0, le=1)
+    node1: Node1NestedPayload = Field(default_factory=Node1NestedPayload)
+    batch_id: str = Field(default="KOL-CTC-001", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
+    drug_name: str = Field(default="Trastuzumab", max_length=64)
+    packaging_tier: Literal["EPS_GEL", "VIP_PCM", "ACTIVE_REEFER"] = "ACTIVE_REEFER"
+    lat: float = Field(default=20.4625, ge=-90.0, le=90.0, allow_inf_nan=False)
+    lon: float = Field(default=85.8830, ge=-180.0, le=180.0, allow_inf_nan=False)
+    ambient_temp_c: float | None = Field(default=None, gt=-80.0, le=80.0, allow_inf_nan=False)
+
+
+@app.post("/api/v1/telemetry", dependencies=[Depends(verify_device_key)])
+async def ingest_gateway_v1_telemetry(
+    packet: GatewayV1TelemetryPacket,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> dict[str, Any]:
+    """Ingest espcodes/esp2 nested JSON payload and forward into the 4-stage pipeline."""
+    if packet.node1.air is None or packet.node1.core is None:
+        return {
+            "status": "WAITING_FOR_BLE_NODE1",
+            "gateway_id": packet.gateway_id,
+            "ble_connected": packet.ble_connected,
+            "fan_current_a": packet.fan_current_a,
+            "reed_closed": packet.reed_closed,
+            "trigger_buzzer": packet.reed_closed == 0,
+            "alert_level": "SAFE" if packet.reed_closed == 1 else "WARNING",
+        }
+
+    light_val = (
+        int(packet.node1.lite)
+        if packet.node1.lite is not None
+        else (1 if packet.node1.ldr == 0 else 0)
+    )
+    door_val = 1 if packet.reed_closed == 0 else 0
+    idem = idempotency_key or (
+        f"{packet.gateway_id}:{packet.batch_id}:{packet.node1.seq}"
+        if packet.node1.seq is not None and packet.node1.seq > 0
+        else None
+    )
+    canonical = TelemetryPacket(
+        batch_id=packet.batch_id,
+        timestamp=datetime.now(timezone.utc).isoformat(),
+        air_temp=packet.node1.air,
+        core_temp=packet.node1.core,
+        fan_amps=packet.fan_current_a,
+        door_open=door_val,
+        light_exposed=light_val,
+        lat=packet.lat,
+        lon=packet.lon,
+        is_offline_sync=False,
+        drug_name=packet.drug_name,
+        packaging_tier=packet.packaging_tier,
+        ambient_temp_c=packet.ambient_temp_c,
+        device_id=packet.gateway_id,
+        idempotency_key=idem,
+        source_mode="ESP32_GATEWAY_V1",
+    )
+    result = await ingest_telemetry(canonical, idempotency_key=idem)
+    return _attach_actuator_flags(result)
+
+
 def _process_batch_sync(
     sorted_packets: list[TelemetryPacket],
 ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:

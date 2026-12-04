@@ -2785,3 +2785,70 @@ def test_task038_physics_aci_mkt_pdf_heatmap_and_cleanup(isolated_db: str) -> No
         assert frz["hardFreezeLockout"] is True
         assert 2.0 <= frz["uspMktC"] <= 8.0
         assert frz["uspMktPass"] is True
+
+
+def test_espcodes_v1_gateway_nested_telemetry(isolated_db: str) -> None:
+    from main import app
+
+    with TestClient(app) as client:
+        # 1. Boot packet before BLE connects (node1 is empty {})
+        boot = client.post(
+            "/api/v1/telemetry",
+            json={
+                "gateway_id": "TX-BPH-02-GATEWAY",
+                "ble_connected": False,
+                "fan_current_a": 0.28,
+                "reed_closed": 1,
+                "node1": {},
+            },
+        )
+        assert boot.status_code == 200
+        assert boot.json()["status"] == "WAITING_FOR_BLE_NODE1"
+        assert boot.json()["trigger_buzzer"] is False
+
+        # 2. Live nested payload matching espcodes/esp2 exactly
+        live = client.post(
+            "/api/v1/telemetry",
+            json={
+                "gateway_id": "TX-BPH-02-GATEWAY",
+                "ble_connected": True,
+                "fan_current_a": 0.28,
+                "reed_closed": 1,
+                "node1": {
+                    "seq": 73,
+                    "air": 23.44,
+                    "core": 23.19,
+                    "ldr": 1,
+                    "lite": 0,
+                },
+            },
+        )
+        assert live.status_code == 200
+        lj = live.json()
+        assert lj["latest_telemetry"]["air_temp"] == 23.44
+        assert lj["latest_telemetry"]["core_temp"] == 23.19
+        assert lj["latest_telemetry"]["fan_amps"] == 0.28
+        assert lj["latest_telemetry"]["door_open"] == 0
+        assert lj["latest_telemetry"]["light_exposed"] == 0
+        assert lj["batch_status"]["batch_id"] == "KOL-CTC-001"
+
+        # 3. Light tamper (reed_closed=1, lite=1) triggers LIGHT_TAMPER + buzzer
+        tamper = client.post(
+            "/api/v1/telemetry",
+            json={
+                "gateway_id": "TX-BPH-02-GATEWAY",
+                "ble_connected": True,
+                "fan_current_a": 0.28,
+                "reed_closed": 1,
+                "node1": {
+                    "seq": 74,
+                    "air": 5.2,
+                    "core": 4.4,
+                    "ldr": 0,
+                    "lite": 1,
+                },
+            },
+        )
+        assert tamper.status_code == 200
+        assert tamper.json()["latest_telemetry"]["regime_class"] == "LIGHT_TAMPER"
+        assert tamper.json()["trigger_buzzer"] is True
