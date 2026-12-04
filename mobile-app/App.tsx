@@ -38,33 +38,25 @@ interface BatchResult {
   boxes: BoxItem[];
 }
 
-// BioShield East / TX-BPH-02 Design Tokens (synced with Techy-Buggy web theme)
-const THEME = {
-  shell: '#0b0f17',
-  shellBorder: '#1e293b',
-  canvas: '#f4f6f9',
+const PALETTE = {
+  cream: '#f3efe6',
   card: '#ffffff',
-  cardBorder: '#e2e8f0',
-  ink: '#0f172a',
-  muted: '#64748b',
-  subtle: '#f8fafc',
-  accent: '#f97316',
-  safe: '#059669',
-  safeBg: '#ecfdf5',
-  safeBorder: '#a7f3d0',
-  warning: '#d97706',
-  warningBg: '#fffbeb',
-  warningBorder: '#fde68a',
-  lockout: '#dc2626',
-  lockoutBg: '#fef2f2',
-  lockoutBorder: '#fecaca',
+  cardBack: '#faf8f3',
+  ink: '#18181b',
+  muted: '#6b7280',
+  border: '#18181b',
+  softBorder: '#e5e0d5',
+  teal: '#76b5b0',
+  safe: '#15803d',
+  safeBg: '#dcfce7',
+  warn: '#b45309',
+  warnBg: '#fef3c7',
+  spoiled: '#b91c1c',
+  spoiledBg: '#fee2e2',
 };
-
-const MONO = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
 
 function getDefaultApiUrl(): string {
   if (Platform.OS === 'web') return 'http://localhost:8080';
-  // In Expo Go on a physical phone, scriptURL contains the PC's LAN IP (e.g. http://192.168.x.x:8081/...)
   const scriptUrl: string | undefined = NativeModules?.SourceCode?.scriptURL;
   if (scriptUrl) {
     const match = scriptUrl.match(/^https?:\/\/([^/:]+)/);
@@ -77,21 +69,20 @@ function getDefaultApiUrl(): string {
 
 const DEFAULT_API_URL = getDefaultApiUrl();
 
-const QUICK_CODES = [
-  { label: 'Good Batch', code: 'BATCH-2026-GD01', color: THEME.safe, bg: THEME.safeBg },
-  { label: 'Frozen Spoiled', code: 'BATCH-2026-SP01', color: THEME.lockout, bg: THEME.lockoutBg },
-  { label: 'Timeout Spoiled', code: 'BATCH-2026-TO01', color: THEME.lockout, bg: THEME.lockoutBg },
-  { label: 'Pending SLA', code: 'BATCH-2026-PD01', color: THEME.warning, bg: THEME.warningBg },
-  { label: 'Good Box in Timeout', code: 'BOX-TO01-B', color: '#7c3aed', bg: '#f5f3ff' },
-  { label: 'Truck Tag', code: 'TRK-OD-309', color: '#0284c7', bg: '#f0f9ff' },
+const QUICK_OPTIONS = [
+  { label: 'BATCH-2026-GD01  ·  Good', code: 'BATCH-2026-GD01' },
+  { label: 'BATCH-2026-SP01  ·  Frozen Spoiled', code: 'BATCH-2026-SP01' },
+  { label: 'BATCH-2026-TO01  ·  Timeout Spoiled', code: 'BATCH-2026-TO01' },
+  { label: 'BATCH-2026-PD01  ·  Pending SLA', code: 'BATCH-2026-PD01' },
+  { label: 'BOX-TO01-B  ·  Good Box in Timeout', code: 'BOX-TO01-B' },
 ];
 
 export default function App() {
   const [apiUrl, setApiUrl] = useState(DEFAULT_API_URL);
-  const [codeInput, setCodeInput] = useState('BATCH-2026-TO01');
+  const [codeInput, setCodeInput] = useState('');
   const [scanResult, setScanResult] = useState<BatchResult | null>(null);
   const [allBatches, setAllBatches] = useState<BatchResult[]>([]);
-  const [apiConnected, setApiConnected] = useState<boolean | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -100,15 +91,11 @@ export default function App() {
   const fetchAllBatches = useCallback(async () => {
     try {
       const res = await fetch(`${apiUrl.replace(/\/$/, '')}/api/v1/scanner/batches`);
-      if (!res.ok) {
-        setApiConnected(false);
-        return;
-      }
+      if (!res.ok) return;
       const data = await res.json();
       setAllBatches(data.batches || []);
-      setApiConnected(true);
     } catch {
-      setApiConnected(false);
+      // Ignore silent background refresh error
     }
   }, [apiUrl]);
 
@@ -128,18 +115,13 @@ export default function App() {
       );
       const data = await res.json();
       if (!res.ok) {
-        setErrorMsg(data.detail || `Scan failed (${res.status})`);
-        setScanResult(null);
+        setErrorMsg(data.detail || `Code not found (${res.status})`);
       } else {
         setScanResult(data);
-        setApiConnected(true);
       }
       await fetchAllBatches();
     } catch {
-      setApiConnected(false);
-      setErrorMsg(
-        `Cannot reach backend at ${apiUrl}. On a physical phone, set your PC's Wi-Fi IP (e.g. http://192.168.x.x:8080).`
-      );
+      setErrorMsg(`Cannot reach ${apiUrl}. Tap "Server" below to set your PC's Wi-Fi IP.`);
     } finally {
       setLoading(false);
     }
@@ -155,21 +137,21 @@ export default function App() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            responder_name: 'Field QA Officer (Mobile)',
-            action_taken: 'Restored cooling & verified box probes',
+            responder_name: 'Field QA Officer',
+            action_taken: 'Cooling restored & boxes verified',
             outcome: 'GOOD',
           }),
         }
       );
       const data = await res.json();
       if (!res.ok) {
-        setErrorMsg(data.detail || 'Failed to respond');
+        setErrorMsg(data.detail || 'Could not save response');
       } else {
         setScanResult(data);
       }
       await fetchAllBatches();
     } catch {
-      setErrorMsg('Network error while responding to alert.');
+      setErrorMsg('Network error while saving response.');
     } finally {
       setLoading(false);
     }
@@ -203,9 +185,10 @@ export default function App() {
     try {
       await fetch(`${apiUrl.replace(/\/$/, '')}/api/v1/scanner/reset`, { method: 'POST' });
       setScanResult(null);
+      setCodeInput('');
       await fetchAllBatches();
     } catch {
-      setErrorMsg('Network error while resetting demo batches.');
+      setErrorMsg('Network error while resetting batches.');
     } finally {
       setLoading(false);
     }
@@ -215,251 +198,235 @@ export default function App() {
     if (!permission?.granted) {
       const res = await requestPermission();
       if (!res.granted) {
-        setErrorMsg('Camera permission is required to scan QR/barcodes.');
+        setErrorMsg('Camera permission is required to scan barcodes.');
         return;
       }
     }
     setScannerOpen(true);
   };
 
-  const statusTokens = (verdict: BatchResult['verdict']) => {
-    if (verdict === 'GOOD') {
-      return { color: THEME.safe, bg: THEME.safeBg, border: THEME.safeBorder, label: 'GOOD — SAFE TO USE' };
-    }
-    if (verdict === 'SPOILED') {
-      return { color: THEME.lockout, bg: THEME.lockoutBg, border: THEME.lockoutBorder, label: 'SPOILED — QUARANTINED' };
-    }
-    return { color: THEME.warning, bg: THEME.warningBg, border: THEME.warningBorder, label: 'PENDING SLA RESPONSE' };
-  };
+  const goodRatio =
+    allBatches.length > 0
+      ? allBatches.filter((b) => b.verdict === 'GOOD').length / allBatches.length
+      : 0.25;
 
-  const goodCount = allBatches.filter((b) => b.verdict === 'GOOD').length;
-  const spoiledCount = allBatches.filter((b) => b.is_spoiled).length;
-  const pendingCount = allBatches.filter((b) => b.verdict === 'PENDING_RESPONSE').length;
+  const progressFillPct = scanResult
+    ? scanResult.verdict === 'GOOD'
+      ? 100
+      : scanResult.verdict === 'PENDING_RESPONSE'
+      ? 55
+      : 18
+    : Math.max(15, Math.round(goodRatio * 100));
+
+  const badgeStyle = (verdict: BatchResult['verdict']) => {
+    if (verdict === 'GOOD') return { bg: PALETTE.safeBg, text: PALETTE.safe, label: 'GOOD · SAFE' };
+    if (verdict === 'SPOILED') return { bg: PALETTE.spoiledBg, text: PALETTE.spoiled, label: 'SPOILED' };
+    return { bg: PALETTE.warnBg, text: PALETTE.warn, label: 'PENDING SLA' };
+  };
 
   return (
     <SafeAreaView style={styles.safe}>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
 
-      {/* Dark Shell Header matching BioShield East Control Tower */}
-      <View style={styles.shellHeader}>
-        <View style={styles.shellTopRow}>
-          <View style={styles.brandRow}>
-            <View style={styles.brandDot} />
-            <View>
-              <Text style={styles.brandTitle}>BioShield East</Text>
-              <Text style={styles.brandSub}>TX-BPH-02 • Mobile Batch Scanner</Text>
-            </View>
-          </View>
+      {/* Minimal Top Bar: Close/Reset + Pill Progress */}
+      <View style={styles.topBar}>
+        <TouchableOpacity
+          style={styles.closeBtn}
+          onPress={() => {
+            if (scanResult) {
+              setScanResult(null);
+              setErrorMsg(null);
+            } else {
+              handleReset();
+            }
+          }}
+        >
+          <Text style={styles.closeIcon}>{scanResult ? '✕' : '↺'}</Text>
+        </TouchableOpacity>
+
+        <View style={styles.progressTrack}>
           <View
             style={[
-              styles.connPill,
+              styles.progressFill,
               {
-                borderColor: apiConnected ? THEME.safe : '#475569',
-                backgroundColor: apiConnected ? 'rgba(5, 150, 105, 0.16)' : 'rgba(71, 85, 105, 0.25)',
+                width: `${progressFillPct}%`,
+                backgroundColor:
+                  scanResult?.verdict === 'SPOILED'
+                    ? '#ef4444'
+                    : scanResult?.verdict === 'PENDING_RESPONSE'
+                    ? '#f59e0b'
+                    : PALETTE.teal,
               },
             ]}
-          >
-            <Text style={[styles.connText, { color: apiConnected ? '#34d399' : '#cbd5e1' }]}>
-              {apiConnected ? 'LIVE API' : 'OFFLINE'}
-            </Text>
-          </View>
+          />
         </View>
 
-        <View style={styles.summaryStrip}>
-          <View style={styles.summaryChip}>
-            <Text style={styles.summaryNum}>{goodCount}</Text>
-            <Text style={[styles.summaryLbl, { color: '#34d399' }]}>GOOD</Text>
-          </View>
-          <View style={styles.summaryChip}>
-            <Text style={styles.summaryNum}>{spoiledCount}</Text>
-            <Text style={[styles.summaryLbl, { color: '#f87171' }]}>SPOILED</Text>
-          </View>
-          <View style={styles.summaryChip}>
-            <Text style={styles.summaryNum}>{pendingCount}</Text>
-            <Text style={[styles.summaryLbl, { color: '#fbbf24' }]}>PENDING SLA</Text>
-          </View>
-        </View>
+        <TouchableOpacity onPress={() => setShowSettings((s) => !s)}>
+          <Text style={styles.serverLink}>Server</Text>
+        </TouchableOpacity>
       </View>
 
-      <ScrollView contentContainerStyle={styles.container}>
-        {/* Scanner Input Card */}
-        <View style={styles.surfaceCard}>
-          <Text style={styles.sectionKicker}>VERIFY MEDICINE BATCH, BOX OR TRUCK</Text>
-          <View style={styles.row}>
+      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+        {showSettings && (
+          <View style={styles.settingsBox}>
+            <Text style={styles.settingsLabel}>Backend URL</Text>
             <TextInput
-              style={[styles.input, { flex: 1 }]}
-              value={codeInput}
-              onChangeText={setCodeInput}
-              autoCapitalize="characters"
-              placeholder="BATCH-2026-TO01"
-              placeholderTextColor="#94a3b8"
+              style={styles.settingsInput}
+              value={apiUrl}
+              onChangeText={setApiUrl}
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder="http://192.168.x.x:8080"
+              placeholderTextColor={PALETTE.muted}
             />
-            <TouchableOpacity style={styles.accentBtn} onPress={() => handleScanCode(codeInput)}>
-              <Text style={styles.accentBtnText}>Scan</Text>
-            </TouchableOpacity>
           </View>
+        )}
 
-          <View style={[styles.row, { marginTop: 10 }]}>
-            <TouchableOpacity style={[styles.darkBtn, { flex: 1 }]} onPress={openCameraScanner}>
-              <Text style={styles.darkBtnText}>Open Camera QR / Barcode</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.ghostBtn} onPress={handleReset}>
-              <Text style={styles.ghostBtnText}>Reset</Text>
-            </TouchableOpacity>
-          </View>
+        {/* Stacked Physical Deck Card */}
+        <View style={styles.deckWrapper}>
+          <View style={[styles.deckUnderCard, styles.deckUnderTwo]} />
+          <View style={[styles.deckUnderCard, styles.deckUnderOne]} />
 
-          <Text style={[styles.sectionKicker, { marginTop: 14 }]}>QUICK DEMO TAGS</Text>
-          <View style={styles.pillsWrap}>
-            {QUICK_CODES.map((q) => (
-              <TouchableOpacity
-                key={q.code}
-                style={[styles.pill, { backgroundColor: q.bg, borderColor: q.color }]}
-                onPress={() => handleScanCode(q.code)}
-              >
-                <Text style={[styles.pillTitle, { color: q.color }]}>{q.label}</Text>
-                <Text style={styles.pillCode}>{q.code}</Text>
-              </TouchableOpacity>
-            ))}
+          <View style={styles.mainCard}>
+            {!scanResult ? (
+              <>
+                <Text style={styles.cardPrompt}>
+                  Scan a medicine box, truck, or batch number.
+                </Text>
+                <TextInput
+                  style={styles.cardInput}
+                  value={codeInput}
+                  onChangeText={setCodeInput}
+                  autoCapitalize="characters"
+                  placeholder="e.g. BATCH-2026-TO01"
+                  placeholderTextColor="#9ca3af"
+                  onSubmitEditing={() => handleScanCode(codeInput)}
+                />
+              </>
+            ) : (
+              <>
+                <View style={styles.verdictTop}>
+                  <View
+                    style={[
+                      styles.verdictPill,
+                      { backgroundColor: badgeStyle(scanResult.verdict).bg },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.verdictPillText,
+                        { color: badgeStyle(scanResult.verdict).text },
+                      ]}
+                    >
+                      {badgeStyle(scanResult.verdict).label}
+                    </Text>
+                  </View>
+                  <Text style={styles.truckTag}>{scanResult.truck_id}</Text>
+                </View>
+
+                <Text style={styles.resultHeading}>{scanResult.batch_number}</Text>
+                <Text style={styles.resultDrug}>{scanResult.drug_name}</Text>
+                <Text style={styles.resultReason}>{scanResult.spoilage_reason}</Text>
+
+                <View style={styles.boxList}>
+                  {scanResult.boxes.map((b) => (
+                    <View key={b.box_id} style={styles.boxRow}>
+                      <Text style={styles.boxId}>{b.box_id}</Text>
+                      <Text style={styles.boxTemp}>{b.core_temp_c}°C</Text>
+                      <Text
+                        style={[
+                          styles.boxStatus,
+                          {
+                            color:
+                              b.box_status === 'GOOD'
+                                ? PALETTE.safe
+                                : b.box_status === 'SPOILED'
+                                ? PALETTE.spoiled
+                                : PALETTE.warn,
+                          },
+                        ]}
+                      >
+                        {b.individual_status === 'GOOD' && b.box_status === 'SPOILED'
+                          ? 'GOOD → SPOILED'
+                          : b.box_status}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              </>
+            )}
           </View>
         </View>
 
-        {loading && <ActivityIndicator size="large" color={THEME.accent} style={{ marginVertical: 10 }} />}
+        {loading && <ActivityIndicator size="small" color={PALETTE.ink} style={{ marginVertical: 8 }} />}
 
         {errorMsg && (
-          <View style={styles.errorBox}>
+          <View style={styles.errorBanner}>
             <Text style={styles.errorText}>{errorMsg}</Text>
           </View>
         )}
 
-        {/* Verdict Card */}
-        {scanResult && (
-          <View
-            style={[
-              styles.surfaceCard,
-              {
-                borderColor: statusTokens(scanResult.verdict).border,
-                borderWidth: 1.5,
-              },
-            ]}
-          >
-            <View
-              style={[
-                styles.verdictBanner,
-                {
-                  backgroundColor: statusTokens(scanResult.verdict).bg,
-                  borderColor: statusTokens(scanResult.verdict).border,
-                },
-              ]}
+        {/* Tactile Pill Action Buttons */}
+        {!scanResult ? (
+          <View style={styles.actionsStack}>
+            <TouchableOpacity
+              style={[styles.tactileBtn, styles.tactileBtnDark]}
+              onPress={() => handleScanCode(codeInput || 'BATCH-2026-TO01')}
             >
-              <Text style={[styles.verdictText, { color: statusTokens(scanResult.verdict).color }]}>
-                {statusTokens(scanResult.verdict).label}
-              </Text>
-              {scanResult.sla_remaining_min > 0 && (
-                <Text style={[styles.slaPill, { color: THEME.warning }]}>
-                  {scanResult.sla_remaining_min}m LEFT
-                </Text>
-              )}
-            </View>
+              <Text style={[styles.tactileBtnText, { color: '#ffffff' }]}>Check Batch</Text>
+            </TouchableOpacity>
 
-            <Text style={styles.resultTitle}>
-              {scanResult.batch_number} • {scanResult.drug_name}
-            </Text>
-            <Text style={styles.metaText}>
-              Truck {scanResult.truck_id}  |  {scanResult.route}
-            </Text>
+            <TouchableOpacity style={styles.tactileBtn} onPress={openCameraScanner}>
+              <Text style={styles.tactileBtnText}>Scan QR / Barcode with Camera</Text>
+            </TouchableOpacity>
 
-            {scanResult.matched_box && (
-              <View style={styles.matchedBanner}>
-                <Text style={styles.matchedText}>
-                  Scanned Box {scanResult.matched_box.box_id}: Probe {scanResult.matched_box.core_temp_c}°C (
-                  {scanResult.matched_box.individual_status}) → Final Box Status:{' '}
-                  <Text style={{ fontWeight: '800' }}>{scanResult.matched_box.box_status}</Text>
-                </Text>
-              </View>
-            )}
+            <Text style={styles.dividerLabel}>or pick a batch</Text>
 
-            <Text style={styles.reasonText}>{scanResult.spoilage_reason}</Text>
-
-            <Text style={[styles.sectionKicker, { marginTop: 14 }]}>
-              ALL TAGGED BOXES ({scanResult.boxes.length})
-            </Text>
-            {scanResult.boxes.map((b) => {
-              const boxColor =
-                b.box_status === 'GOOD'
-                  ? THEME.safe
-                  : b.box_status === 'SPOILED'
-                  ? THEME.lockout
-                  : THEME.warning;
-              return (
-                <View key={b.box_id} style={styles.boxRow}>
-                  <Text style={styles.boxId}>{b.box_id}</Text>
-                  <Text style={styles.boxTemp}>{b.core_temp_c}°C</Text>
-                  <Text style={styles.boxInd}>Probe: {b.individual_status}</Text>
-                  <Text style={[styles.boxFinal, { color: boxColor }]}>{b.box_status}</Text>
-                </View>
-              );
-            })}
-
+            {QUICK_OPTIONS.map((opt) => (
+              <TouchableOpacity
+                key={opt.code}
+                style={styles.tactileBtn}
+                onPress={() => handleScanCode(opt.code)}
+              >
+                <Text style={styles.tactileBtnText}>{opt.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        ) : (
+          <View style={styles.actionsStack}>
             {scanResult.verdict === 'PENDING_RESPONSE' && (
-              <View style={[styles.row, { marginTop: 14 }]}>
+              <>
                 <TouchableOpacity
-                  style={[styles.actionBtn, { flex: 1, backgroundColor: THEME.safe }]}
+                  style={styles.tactileBtn}
                   onPress={() => handleRespond(scanResult.batch_number)}
                 >
-                  <Text style={styles.actionBtnText}>Respond & Save Batch</Text>
+                  <Text style={[styles.tactileBtnText, { color: PALETTE.safe }]}>
+                    Respond & Save Batch ({scanResult.sla_remaining_min}m left)
+                  </Text>
                 </TouchableOpacity>
+
                 <TouchableOpacity
-                  style={[styles.actionBtn, { flex: 1, backgroundColor: THEME.lockout }]}
+                  style={styles.tactileBtn}
                   onPress={() => handleSimulateTimeout(scanResult.batch_number)}
                 >
-                  <Text style={styles.actionBtnText}>Simulate SLA Timeout</Text>
+                  <Text style={[styles.tactileBtnText, { color: PALETTE.spoiled }]}>
+                    Simulate No-Response Timeout (20m)
+                  </Text>
                 </TouchableOpacity>
-              </View>
+              </>
             )}
+
+            <TouchableOpacity
+              style={styles.tactileBtn}
+              onPress={() => {
+                setScanResult(null);
+                setErrorMsg(null);
+              }}
+            >
+              <Text style={styles.tactileBtnText}>Scan Another Batch</Text>
+            </TouchableOpacity>
           </View>
         )}
-
-        {/* Fleet List Card */}
-        <View style={styles.surfaceCard}>
-          <Text style={styles.sectionKicker}>ACTIVE FLEET BATCH REGISTRY ({allBatches.length})</Text>
-          {allBatches.map((b) => {
-            const tok = statusTokens(b.verdict);
-            return (
-              <TouchableOpacity
-                key={b.batch_number}
-                style={styles.listItem}
-                onPress={() => handleScanCode(b.batch_number)}
-              >
-                <View style={[styles.statusDot, { backgroundColor: tok.color }]} />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.listTitle}>
-                    {b.batch_number} • {b.truck_id}
-                  </Text>
-                  <Text style={styles.listSub}>
-                    {b.drug_name} ({b.boxes.length} boxes)
-                  </Text>
-                </View>
-                <View style={[styles.miniBadge, { backgroundColor: tok.bg, borderColor: tok.border }]}>
-                  <Text style={[styles.miniBadgeText, { color: tok.color }]}>{b.verdict}</Text>
-                </View>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-
-        {/* Endpoint Configuration */}
-        <View style={styles.surfaceCard}>
-          <Text style={styles.sectionKicker}>BACKEND ENDPOINT (HOTSPOT / LAN)</Text>
-          <TextInput
-            style={styles.input}
-            value={apiUrl}
-            onChangeText={setApiUrl}
-            autoCapitalize="none"
-            autoCorrect={false}
-            placeholder="http://192.168.x.x:8080"
-            placeholderTextColor="#94a3b8"
-          />
-        </View>
       </ScrollView>
 
       {/* Camera QR / Barcode Modal */}
@@ -476,9 +443,12 @@ export default function App() {
             }}
           />
           <View style={styles.cameraOverlay}>
-            <Text style={styles.cameraPrompt}>Align Batch / Box / Truck QR or Barcode</Text>
-            <TouchableOpacity style={styles.closeCamBtn} onPress={() => setScannerOpen(false)}>
-              <Text style={styles.actionBtnText}>Cancel</Text>
+            <Text style={styles.cameraPrompt}>Point at Batch / Box / Truck Barcode</Text>
+            <TouchableOpacity
+              style={[styles.tactileBtn, { paddingHorizontal: 28 }]}
+              onPress={() => setScannerOpen(false)}
+            >
+              <Text style={styles.tactileBtnText}>Cancel</Text>
             </TouchableOpacity>
           </View>
         </SafeAreaView>
@@ -488,184 +458,257 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: THEME.shell },
-  shellHeader: {
-    backgroundColor: THEME.shell,
-    paddingHorizontal: 16,
-    paddingTop: Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 34) + 12 : 12,
-    paddingBottom: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: THEME.shellBorder,
-  },
-  shellTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  brandDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: THEME.accent },
-  brandTitle: { color: '#f8fafc', fontSize: 17, fontWeight: '800', letterSpacing: 0.2 },
-  brandSub: { color: '#94a3b8', fontSize: 11, fontFamily: MONO },
-  connPill: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
-  connText: { fontSize: 11, fontWeight: '800', fontFamily: MONO },
-  summaryStrip: { flexDirection: 'row', gap: 8, marginTop: 12 },
-  summaryChip: {
+  safe: {
     flex: 1,
-    backgroundColor: '#131b29',
-    borderRadius: 10,
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderWidth: 1,
-    borderColor: '#1e293b',
+    backgroundColor: PALETTE.cream,
+    paddingTop: Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 32) + 6 : 0,
+  },
+  topBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    gap: 14,
   },
-  summaryNum: { color: '#ffffff', fontSize: 16, fontWeight: '800', fontFamily: MONO },
-  summaryLbl: { fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
-  container: { backgroundColor: THEME.canvas, padding: 14, paddingBottom: 36, gap: 12, flexGrow: 1 },
-  surfaceCard: {
-    backgroundColor: THEME.card,
-    borderRadius: 16,
+  closeBtn: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  closeIcon: {
+    fontSize: 22,
+    color: PALETTE.muted,
+    fontWeight: '400',
+  },
+  progressTrack: {
+    flex: 1,
+    height: 11,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    borderColor: PALETTE.border,
+    backgroundColor: '#ffffff',
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 999,
+  },
+  serverLink: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: PALETTE.muted,
+  },
+  scrollContent: {
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: 38,
+  },
+  settingsBox: {
+    backgroundColor: '#ffffff',
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: PALETTE.softBorder,
+    padding: 12,
+    marginBottom: 14,
+  },
+  settingsLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: PALETTE.muted,
+    marginBottom: 4,
+  },
+  settingsInput: {
+    fontSize: 14,
+    color: PALETTE.ink,
+    borderBottomWidth: 1,
+    borderBottomColor: PALETTE.softBorder,
+    paddingVertical: 4,
+  },
+  deckWrapper: {
+    position: 'relative',
+    marginTop: 6,
+    marginBottom: 24,
+  },
+  deckUnderCard: {
+    position: 'absolute',
+    left: 6,
+    right: 6,
+    top: 6,
+    bottom: -6,
+    backgroundColor: PALETTE.cardBack,
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: THEME.cardBorder,
-    padding: 14,
-    shadowColor: '#0f172a',
+    borderColor: '#ebe6dc',
+  },
+  deckUnderOne: {
+    transform: [{ rotate: '-1.4deg' }],
+  },
+  deckUnderTwo: {
+    transform: [{ rotate: '1.3deg' }],
+    top: 8,
+    bottom: -8,
+  },
+  mainCard: {
+    backgroundColor: PALETTE.card,
+    borderRadius: 22,
+    paddingVertical: 28,
+    paddingHorizontal: 22,
+    minHeight: 200,
+    justifyContent: 'center',
+    shadowColor: '#000',
     shadowOpacity: 0.05,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 3 },
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
     elevation: 2,
   },
-  sectionKicker: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: THEME.muted,
-    letterSpacing: 0.7,
-    marginBottom: 8,
+  cardPrompt: {
+    fontSize: 19,
+    fontWeight: '500',
+    color: PALETTE.ink,
+    textAlign: 'center',
+    lineHeight: 26,
+    marginBottom: 18,
   },
-  input: {
-    backgroundColor: THEME.subtle,
-    color: THEME.ink,
-    borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    fontSize: 14,
-    fontFamily: MONO,
-  },
-  row: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  accentBtn: {
-    backgroundColor: THEME.accent,
-    paddingHorizontal: 18,
-    paddingVertical: 11,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  accentBtnText: { color: '#ffffff', fontWeight: '800', fontSize: 14 },
-  darkBtn: {
-    backgroundColor: THEME.shell,
-    paddingVertical: 11,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  darkBtnText: { color: '#ffffff', fontWeight: '700', fontSize: 13 },
-  ghostBtn: {
-    backgroundColor: '#e2e8f0',
+  cardInput: {
+    backgroundColor: '#faf8f3',
+    borderWidth: 1.5,
+    borderColor: '#d6d1c4',
+    borderRadius: 14,
     paddingHorizontal: 14,
     paddingVertical: 11,
-    borderRadius: 10,
-    alignItems: 'center',
+    fontSize: 15,
+    fontWeight: '600',
+    color: PALETTE.ink,
+    textAlign: 'center',
   },
-  ghostBtnText: { color: THEME.ink, fontWeight: '700', fontSize: 13 },
-  pillsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  pill: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  pillTitle: { fontSize: 11, fontWeight: '800' },
-  pillCode: { fontSize: 11, color: '#334155', fontFamily: MONO, marginTop: 1 },
-  errorBox: {
-    backgroundColor: THEME.lockoutBg,
-    borderRadius: 12,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: THEME.lockoutBorder,
-  },
-  errorText: { color: THEME.lockout, fontSize: 13, fontWeight: '600' },
-  verdictBanner: {
+  verdictTop: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
     marginBottom: 10,
   },
-  verdictText: { fontSize: 12, fontWeight: '800', letterSpacing: 0.4 },
-  slaPill: { fontSize: 12, fontWeight: '800', fontFamily: MONO },
-  resultTitle: { color: THEME.ink, fontSize: 16, fontWeight: '800', fontFamily: MONO },
-  metaText: { color: THEME.muted, fontSize: 12, marginTop: 3 },
-  matchedBanner: {
-    backgroundColor: '#f0f9ff',
-    borderColor: '#bae6fd',
-    borderWidth: 1,
-    borderRadius: 8,
-    padding: 8,
-    marginTop: 8,
+  verdictPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 999,
   },
-  matchedText: { color: '#0369a1', fontSize: 12, lineHeight: 17 },
-  reasonText: { color: '#334155', fontSize: 13, marginTop: 8, lineHeight: 19 },
+  verdictPillText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  truckTag: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: PALETTE.muted,
+  },
+  resultHeading: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: PALETTE.ink,
+  },
+  resultDrug: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: PALETTE.muted,
+    marginTop: 2,
+    marginBottom: 8,
+  },
+  resultReason: {
+    fontSize: 14,
+    color: '#27272a',
+    lineHeight: 20,
+    marginBottom: 12,
+  },
+  boxList: {
+    borderTopWidth: 1,
+    borderTopColor: '#f1ede4',
+    paddingTop: 8,
+    gap: 6,
+  },
   boxRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: THEME.subtle,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    padding: 9,
-    borderRadius: 8,
-    marginTop: 6,
+    justifyContent: 'space-between',
+    paddingVertical: 4,
   },
-  boxId: { color: THEME.ink, fontWeight: '700', fontSize: 12, fontFamily: MONO, flex: 1.3 },
-  boxTemp: { color: THEME.ink, fontSize: 12, fontFamily: MONO, flex: 0.7 },
-  boxInd: { color: THEME.muted, fontSize: 11, flex: 1.1 },
-  boxFinal: { fontWeight: '800', fontSize: 11, fontFamily: MONO, flex: 1, textAlign: 'right' },
-  actionBtn: { paddingVertical: 11, borderRadius: 10, alignItems: 'center' },
-  actionBtnText: { color: '#ffffff', fontWeight: '800', fontSize: 12 },
-  listItem: {
-    flexDirection: 'row',
+  boxId: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: PALETTE.ink,
+    flex: 1.1,
+  },
+  boxTemp: {
+    fontSize: 13,
+    color: PALETTE.muted,
+    flex: 0.6,
+  },
+  boxStatus: {
+    fontSize: 12,
+    fontWeight: '800',
+    flex: 1.2,
+    textAlign: 'right',
+  },
+  errorBanner: {
+    backgroundColor: PALETTE.spoiledBg,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 12,
+  },
+  errorText: {
+    color: PALETTE.spoiled,
+    fontSize: 13,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  actionsStack: {
+    gap: 11,
+  },
+  tactileBtn: {
+    backgroundColor: '#ffffff',
+    borderRadius: 999,
+    borderWidth: 2,
+    borderBottomWidth: 5,
+    borderColor: PALETTE.border,
+    paddingVertical: 14,
+    paddingHorizontal: 18,
     alignItems: 'center',
-    gap: 10,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
+    justifyContent: 'center',
   },
-  statusDot: { width: 9, height: 9, borderRadius: 5 },
-  listTitle: { color: THEME.ink, fontWeight: '700', fontSize: 13, fontFamily: MONO },
-  listSub: { color: THEME.muted, fontSize: 12, marginTop: 1 },
-  miniBadge: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
-  miniBadgeText: { fontSize: 10, fontWeight: '800', fontFamily: MONO },
-  cameraModal: { flex: 1, backgroundColor: '#000' },
+  tactileBtnDark: {
+    backgroundColor: PALETTE.ink,
+  },
+  tactileBtnText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: PALETTE.ink,
+  },
+  dividerLabel: {
+    textAlign: 'center',
+    fontSize: 12,
+    color: PALETTE.muted,
+    fontWeight: '600',
+    marginTop: 4,
+  },
+  cameraModal: {
+    flex: 1,
+    backgroundColor: '#000',
+  },
   cameraOverlay: {
     position: 'absolute',
-    bottom: 40,
+    bottom: 44,
     left: 20,
     right: 20,
     alignItems: 'center',
     gap: 12,
   },
   cameraPrompt: {
-    color: '#fff',
-    backgroundColor: 'rgba(11, 15, 23, 0.85)',
+    color: '#ffffff',
+    backgroundColor: 'rgba(24, 24, 27, 0.8)',
     paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 10,
+    paddingVertical: 8,
+    borderRadius: 999,
     fontSize: 14,
-    fontWeight: '700',
-  },
-  closeCamBtn: {
-    backgroundColor: THEME.lockout,
-    paddingHorizontal: 24,
-    paddingVertical: 12,
-    borderRadius: 10,
+    fontWeight: '600',
   },
 });
