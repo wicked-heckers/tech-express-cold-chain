@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, text
 
 from aci_margin import MondrianACI
+from api_frontend import router as frontend_api_router
 from config import get_settings
 from database import (
     acquire_batch_lock,
@@ -193,6 +194,9 @@ def verify_qa_key(x_qa_key: str | None = Header(default=None)) -> None:
     cur = get_settings()
     if cur.env.lower() == "production" and not _keys_match(x_qa_key, cur.qa_api_key):
         raise HTTPException(status_code=401, detail="Invalid or missing X-QA-Key.")
+
+
+app.include_router(frontend_api_router, dependencies=[Depends(verify_qa_key)])
 
 
 class TelemetryPacket(BaseModel):

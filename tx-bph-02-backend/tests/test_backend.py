@@ -1119,3 +1119,76 @@ def test_task012_alert_resolution_freeze_proximity_and_weather_fallback(
         assert pd.status_code == 200
         assert pd.json()["weather_source"] == "nh16_weather_cache_fallback"
         assert pd.json()["routing_source"] == "nh16_static_baseline"
+
+
+def test_task016_frontend_live_api_routes(isolated_db: str) -> None:
+    from main import app
+
+    with TestClient(app) as client:
+        # 1. Pre-dispatch evaluation matching Cold-Chain-Frontend schema
+        pd = client.post(
+            "/api/pre-dispatch/evaluate",
+            json={
+                "biologicId": "trastuzumab",
+                "corridorId": "NH-16",
+                "packagingTier": "vip_pcm_5c",
+                "departureWindow": "daytime",
+                "nablValid": True,
+            },
+        )
+        assert pd.status_code == 200
+        pd_json = pd.json()
+        assert pd_json["cleared"] is True
+        assert len(pd_json["holdoverComparison"]) == 5
+
+        # 2. Create shipment -> persists to DB -> appears in /api/shipments & /api/shipments/{id}
+        created = client.post(
+            "/api/shipments",
+            json={
+                "biologicId": "adalimumab",
+                "corridorId": "NH-16",
+                "packagingTier": "vip_pcm_5c",
+                "departureWindow": "daytime",
+                "nablValid": True,
+                "origin": "Kolkata Central Pharma CFA",
+                "destination": "AHPGIC Cuttack",
+            },
+        )
+        assert created.status_code == 200
+        shp_id = created.json()["summary"]["id"]
+
+        fleet = client.get("/api/shipments")
+        assert fleet.status_code == 200
+        assert any(s["id"] == shp_id for s in fleet.json()["shipments"])
+
+        detail = client.get(f"/api/shipments/{shp_id}")
+        assert detail.status_code == 200
+        assert detail.json()["summary"]["id"] == shp_id
+
+        # 3. Stress test persists freeze lockout and reflects in /api/qa/queue + PDF + sign-off
+        stressed = client.post(
+            f"/api/shipments/{shp_id}/stress-test",
+            json={"scenario": "freeze_trap"},
+        )
+        assert stressed.status_code == 200
+        assert stressed.json()["hardFreezeLockout"] is True
+
+        queue = client.get("/api/qa/queue")
+        assert queue.status_code == 200
+        assert any(d["shipmentId"] == shp_id for d in queue.json())
+
+        pdf = client.get(f"/api/qa/{shp_id}/report.pdf")
+        assert pdf.status_code == 200
+        assert pdf.headers["content-type"].startswith("application/pdf")
+        assert pdf.content.startswith(b"%PDF-")
+
+        sign = client.post(
+            f"/api/qa/{shp_id}/sign-off",
+            json={
+                "qaOfficerName": "Dr. A. Sen (QP)",
+                "disposition": "REJECT_DESTROY",
+                "justification": "Confirmed hard freeze excursion",
+            },
+        )
+        assert sign.status_code == 200
+        assert sign.json()["dossier"]["status"] == "SIGNED & LOCKED"

@@ -98,14 +98,48 @@ MOLECULE_PROFILES: dict[str, MoleculeProfile] = {
         max_tor_temp_c=25.0,
         tor_budget_min=4320.0,  # 72 hours at <= 25C
     ),
+    "Epoetin Alfa": MoleculeProfile(
+        name="Epoetin Alfa",
+        min_temp_c=2.0,
+        max_temp_c=8.0,
+        freeze_limit_c=0.0,
+        max_tor_temp_c=25.0,
+        tor_budget_min=4320.0,  # 72 hours at <= 25C
+    ),
+    "Public UIP Vaccines": MoleculeProfile(
+        name="Public UIP Vaccines",
+        min_temp_c=2.0,
+        max_temp_c=8.0,
+        freeze_limit_c=-0.5,
+        max_tor_temp_c=25.0,
+        tor_budget_min=2880.0,  # 48 hours VVM envelope
+    ),
+}
+
+_MOLECULE_ALIASES: dict[str, str] = {
+    "adalimumab": "Adalimumab",
+    "trastuzumab": "Trastuzumab",
+    "rituximab": "Rituximab",
+    "pegfilgrastim": "Pegfilgrastim",
+    "bevacizumab": "Bevacizumab",
+    "insulin glargine": "Insulin Glargine",
+    "insulin_glargine": "Insulin Glargine",
+    "epoetin alfa": "Epoetin Alfa",
+    "epoetin alfa (epo)": "Epoetin Alfa",
+    "epo": "Epoetin Alfa",
+    "public uip vaccines": "Public UIP Vaccines",
+    "uip_vaccine": "Public UIP Vaccines",
 }
 
 
 def get_molecule_profile(drug_name: str) -> MoleculeProfile:
     """Return profile for a drug name (case-insensitive); fail closed on unknown biologics."""
-    cleaned = drug_name.strip()
+    cleaned = drug_name.strip().lower()
+    canonical = _MOLECULE_ALIASES.get(cleaned)
+    if canonical and canonical in MOLECULE_PROFILES:
+        return MOLECULE_PROFILES[canonical]
     for key, profile in MOLECULE_PROFILES.items():
-        if key.lower() == cleaned.lower():
+        if key.lower() == cleaned:
             return profile
     raise ValueError(f"Unknown biologic '{drug_name}'. Supported: {sorted(MOLECULE_PROFILES)}")
 
