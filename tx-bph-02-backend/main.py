@@ -22,10 +22,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, text
+from sqlalchemy.orm import Session
 
 from aci_margin import MondrianACI
 from api_frontend import router as frontend_api_router
 from api_v1 import router as v1_router, seed_v1_demo_shipments, v1_simulator_loop
+from batch_scanner import scanner_router
 from config import get_settings
 from database import (
     acquire_batch_lock,
@@ -281,6 +283,7 @@ def verify_qa_key(x_qa_key: str | None = Header(default=None)) -> None:
 
 app.include_router(frontend_api_router, dependencies=[Depends(verify_qa_key)])
 app.include_router(v1_router)
+app.include_router(scanner_router)
 
 
 class TelemetryPacket(BaseModel):
