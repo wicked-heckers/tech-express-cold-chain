@@ -81,7 +81,7 @@ function cloneData<T>(value: T): T {
 }
 
 function getApiBaseUrl(): string {
-  const configured = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+  const configured = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080';
   return configured.replace(/\/+$/, '');
 }
 

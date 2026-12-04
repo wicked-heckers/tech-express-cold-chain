@@ -384,14 +384,14 @@ export function PreDispatchGatePage() {
                 </option>
               ))}
             </select>
-            <div className="rounded-lg bg-gradient-to-r from-purple-50 to-pink-50 border-2 border-purple-200 px-3 py-2.5 shadow-sm">
-              <p className="text-xs text-purple-900 font-semibold">
+            <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2.5">
+              <p className="text-xs text-slate-700 font-semibold">
                 {PACKAGING_TIER_OPTIONS.find((t) => t.id === packagingTier)?.sublabel}
               </p>
             </div>
           </div>
 
-          {/* 4. Departure Window Toggle - Modern Card Style */}
+          {/* 4. Departure Window Toggle */}
           <div className="space-y-3">
             <span className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-slate-700">
               <span className="flex h-5 w-5 items-center justify-center rounded bg-slate-900 text-white text-[10px] font-black">4</span>
@@ -407,24 +407,18 @@ export function PreDispatchGatePage() {
                 aria-pressed={departureWindow === 'daytime'}
                 onClick={() => setDepartureWindow('daytime')}
                 className={cn(
-                  'group relative overflow-hidden flex flex-col items-center justify-center rounded-2xl border-2 px-4 py-4 text-center transition-all duration-300 cursor-pointer shadow-sm hover:shadow-lg',
+                  'group relative overflow-hidden flex flex-col items-center justify-center rounded-xl border-2 px-4 py-4 text-center transition-all duration-200 cursor-pointer',
                   departureWindow === 'daytime'
-                    ? 'border-amber-500 bg-gradient-to-br from-amber-500 to-orange-500 text-white shadow-xl shadow-amber-500/30 scale-105'
-                    : 'border-slate-300 bg-white text-slate-700 hover:border-amber-400 hover:bg-amber-50',
+                    ? 'border-amber-600 bg-amber-600 text-white shadow-md'
+                    : 'border-slate-300 bg-white text-slate-700 hover:border-amber-500 hover:bg-amber-50',
                 )}
               >
-                {departureWindow === 'daytime' && (
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/10 to-transparent" />
-                )}
-                <Sun className={cn("h-8 w-8 mb-2 relative z-10", departureWindow === 'daytime' ? 'text-white drop-shadow-lg' : 'text-amber-500')} aria-hidden="true" />
-                <span className={cn("text-xs font-black uppercase tracking-wider relative z-10", departureWindow === 'daytime' ? 'text-white' : 'text-slate-700')}>
-                  Daytime
+                <Sun className={cn("h-7 w-7 mb-2", departureWindow === 'daytime' ? 'text-white' : 'text-amber-600')} aria-hidden="true" />
+                <span className={cn("text-xs font-bold tracking-wide", departureWindow === 'daytime' ? 'text-white' : 'text-slate-900')}>
+                  Daytime (Peak Sol-Air)
                 </span>
-                <span className={cn("text-[11px] font-semibold mt-1 relative z-10", departureWindow === 'daytime' ? 'text-amber-100' : 'text-slate-500')}>
+                <span className={cn("text-[11px] font-medium mt-1", departureWindow === 'daytime' ? 'text-amber-100' : 'text-slate-500')}>
                   10:00 AM
-                </span>
-                <span className={cn("text-[10px] font-medium mt-0.5 relative z-10", departureWindow === 'daytime' ? 'text-amber-200' : 'text-slate-400')}>
-                  Peak Sol-Air
                 </span>
               </button>
 
@@ -433,23 +427,17 @@ export function PreDispatchGatePage() {
                 aria-pressed={departureWindow === 'overnight'}
                 onClick={() => setDepartureWindow('overnight')}
                 className={cn(
-                  'group relative overflow-hidden flex flex-col items-center justify-center rounded-2xl border-2 px-4 py-4 text-center transition-all duration-300 cursor-pointer shadow-sm hover:shadow-lg',
+                  'group relative overflow-hidden flex flex-col items-center justify-center rounded-xl border-2 px-4 py-4 text-center transition-all duration-200 cursor-pointer',
                   departureWindow === 'overnight'
-                    ? 'border-indigo-500 bg-gradient-to-br from-indigo-600 to-purple-600 text-white shadow-xl shadow-indigo-500/30 scale-105'
-                    : 'border-slate-300 bg-white text-slate-700 hover:border-indigo-400 hover:bg-indigo-50',
+                    ? 'border-slate-900 bg-slate-900 text-white shadow-md'
+                    : 'border-slate-300 bg-white text-slate-700 hover:border-slate-500 hover:bg-slate-50',
                 )}
               >
-                {departureWindow === 'overnight' && (
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/10 to-transparent" />
-                )}
-                <Moon className={cn("h-8 w-8 mb-2 relative z-10", departureWindow === 'overnight' ? 'text-white drop-shadow-lg' : 'text-indigo-500')} aria-hidden="true" />
-                <span className={cn("text-xs font-black uppercase tracking-wider relative z-10", departureWindow === 'overnight' ? 'text-white' : 'text-slate-700')}>
-                  Overnight
+                <Moon className={cn("h-7 w-7 mb-2", departureWindow === 'overnight' ? 'text-white' : 'text-slate-700')} aria-hidden="true" />
+                <span className={cn("text-xs font-bold tracking-wide", departureWindow === 'overnight' ? 'text-white' : 'text-slate-900')}>
+                  Overnight (9:00 PM)
                 </span>
-                <span className={cn("text-[11px] font-semibold mt-1 relative z-10", departureWindow === 'overnight' ? 'text-indigo-100' : 'text-slate-500')}>
-                  9:00 PM
-                </span>
-                <span className={cn("text-[10px] font-medium mt-0.5 relative z-10", departureWindow === 'overnight' ? 'text-indigo-200' : 'text-slate-400')}>
+                <span className={cn("text-[11px] font-medium mt-1", departureWindow === 'overnight' ? 'text-slate-200' : 'text-slate-500')}>
                   Low Thermal Load
                 </span>
               </button>
@@ -558,10 +546,10 @@ export function PreDispatchGatePage() {
                       </span>
                     </div>
                   ) : (
-                    <div className="inline-flex items-center gap-2 rounded-xl border-2 border-emerald-300 bg-gradient-to-r from-emerald-50 to-green-50 px-4 py-2.5 shadow-sm">
-                      <ShieldCheck className="h-5 w-5 shrink-0 text-emerald-600" aria-hidden="true" />
+                    <div className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5">
+                      <ShieldCheck className="h-5 w-5 shrink-0 text-emerald-700" aria-hidden="true" />
                       <span className="text-xs font-bold text-emerald-900">
-                        No Active IMD Alert
+                        No Active IMD Severe Advisory
                       </span>
                     </div>
                   )}
@@ -618,9 +606,9 @@ export function PreDispatchGatePage() {
                   <button
                     type="button"
                     onClick={() => setNablValid(true)}
-                    className="rounded-xl border-2 border-white/30 bg-white px-4 py-2.5 text-xs font-black uppercase tracking-wide text-red-600 hover:bg-red-50 transition-all duration-200 cursor-pointer shrink-0 shadow-lg hover:shadow-xl hover:-translate-y-0.5"
+                    className="rounded-xl border-2 border-white/30 bg-white px-4 py-2.5 text-xs font-black uppercase tracking-wide text-red-700 hover:bg-red-50 transition-all duration-200 cursor-pointer shrink-0 shadow-lg"
                   >
-                    ✓ Restore Valid NABL Probe
+                    Restore Valid NABL Calibration Probe
                   </button>
                 </div>
               </div>
@@ -837,14 +825,14 @@ export function PreDispatchGatePage() {
                       disabled={packagingTier === 'vip_pcm_5c'}
                       onClick={() => setPackagingTier('vip_pcm_5c')}
                       className={cn(
-                        'flex-1 inline-flex items-center justify-center gap-2 rounded-xl border-2 px-4 py-3 text-sm font-black uppercase tracking-wide shadow-lg transition-all duration-200',
+                        'flex-1 inline-flex items-center justify-center gap-2 rounded-xl border-2 px-4 py-3 text-sm font-bold tracking-wide transition-all duration-200',
                         packagingTier === 'vip_pcm_5c'
                           ? 'cursor-not-allowed border-slate-300 bg-slate-200 text-slate-500'
-                          : 'cursor-pointer border-emerald-500 bg-gradient-to-r from-emerald-500 to-green-500 text-white hover:shadow-xl hover:-translate-y-1 shadow-emerald-500/30',
+                          : 'cursor-pointer border-emerald-700 bg-emerald-700 text-white hover:bg-emerald-800 shadow-sm',
                       )}
                     >
                       <ShieldCheck className="h-5 w-5 shrink-0" aria-hidden="true" />
-                      Upgrade VIP + +5°C PCM
+                      Upgrade to VIP + +5°C PCM
                     </button>
 
                     <button
@@ -852,14 +840,14 @@ export function PreDispatchGatePage() {
                       disabled={departureWindow === 'overnight'}
                       onClick={() => setDepartureWindow('overnight')}
                       className={cn(
-                        'flex-1 inline-flex items-center justify-center gap-2 rounded-xl border-2 px-4 py-3 text-sm font-black uppercase tracking-wide shadow-lg transition-all duration-200',
+                        'flex-1 inline-flex items-center justify-center gap-2 rounded-xl border-2 px-4 py-3 text-sm font-bold tracking-wide transition-all duration-200',
                         departureWindow === 'overnight'
                           ? 'cursor-not-allowed border-slate-300 bg-slate-200 text-slate-500'
-                          : 'cursor-pointer border-indigo-500 bg-gradient-to-r from-indigo-600 to-purple-600 text-white hover:shadow-xl hover:-translate-y-1 shadow-indigo-500/30',
+                          : 'cursor-pointer border-slate-900 bg-slate-900 text-white hover:bg-slate-800 shadow-sm',
                       )}
                     >
                       <Moon className="h-5 w-5 shrink-0" aria-hidden="true" />
-                      Shift to 9:00 PM
+                      Shift to 9:00 PM Departure
                     </button>
                   </div>
                 </div>
