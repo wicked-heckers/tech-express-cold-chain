@@ -266,8 +266,16 @@ export function ControlTowerPage() {
             {kpis.modeledLossPreventedLabel}
           </p>
           <div className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-            <div className="h-full w-[28%] bg-[#059669] rounded-l-full" title="Residual Loss (₹26.40L)" />
-            <div className="h-full w-[72%] bg-emerald-200/75 rounded-r-full" title="Exposure Prevented vs Black-Box ML" />
+            <div
+              className="h-full bg-[#059669] rounded-l-full transition-all duration-300"
+              style={{ width: `${Math.round(kpis.residualPct ?? 28)}%` }}
+              title="Residual Loss Share"
+            />
+            <div
+              className="h-full bg-emerald-200/75 rounded-r-full transition-all duration-300"
+              style={{ width: `${Math.round(kpis.savedPct ?? 72)}%` }}
+              title="Exposure Prevented vs Black-Box ML"
+            />
           </div>
           <p
             className="mt-1 text-[10.5px] text-emerald-700/80 truncate"

@@ -1,3 +1,10 @@
+import type { FeatureCollection, Point, Polygon } from 'geojson';
+import type {
+  BlacklistedPotatoStoreProperties,
+  GdpColdRoomProperties,
+  ImdHazardProperties,
+} from '../data/corridors';
+
 /**
  * Canonical TypeScript contracts matching the TX-BPH-02 FastAPI Pydantic schemas
  * and offline replay snapshots across all control tower, pre-dispatch, simulator,
@@ -79,6 +86,7 @@ export interface ShipmentSummary {
   tamperAlert: boolean;
   coordinates: [number, number];
   etaLabel: string;
+  sensorId?: string;
   nablCertId: string;
   nablExpiry: string;
 }
@@ -130,6 +138,7 @@ export interface PreDispatchEvaluation {
 export type CreateShipmentRequest = PreDispatchRequest & {
   origin?: string;
   destination?: string;
+  sensorIds?: string[];
 };
 
 /** Single time-series sample across the three van thermal zones plus roof sol-air. */
@@ -226,6 +235,7 @@ export interface QaDossier {
   nablCertId: string;
   nablExpiry: string;
   nablValid: boolean;
+  sensorId?: string;
   freezeLocked: boolean;
   torConsumedPct: number;
   uspMktC: number;
@@ -234,6 +244,7 @@ export interface QaDossier {
   chainIntegrityVerified: boolean;
   hashChain: AuditHashEntry[];
   signedBy?: string;
+  qpLicenseId?: string;
   disposition?: 'APPROVE_LSFO' | 'REJECT_DESTROY';
   justification?: string;
   signedAtIst?: string;
@@ -242,8 +253,21 @@ export interface QaDossier {
 /** Human QA e-signature submission payload (EU Annex 16 / 21 CFR Part 11). */
 export interface QaSignOffRequest {
   qaOfficerName: string;
+  qpLicenseId?: string;
   disposition: 'APPROVE_LSFO' | 'REJECT_DESTROY';
   justification: string;
+}
+
+/** Registered IoT probe calibration record from GET /api/sensors. */
+export interface NablSensorRecord {
+  sensorId: string;
+  probeRole: string;
+  batteryChemistry: string;
+  nablCertNumber: string;
+  nablExpiryUtc: string;
+  nablExpiry: string;
+  accuracyC: number;
+  nablValid: boolean;
 }
 
 /** Unit economics and ROI benchmark tier for `/analytics`. */
@@ -261,6 +285,34 @@ export interface UnitEconomicsTier {
   blackBoxLossLabel: string;
 }
 
+export interface UnitEconomicsLiveFleet {
+  activeShipments: number;
+  safeShipments: number;
+  warningShipments: number;
+  lockedShipments: number;
+  totalTelemetryRecords: number;
+  totalAlerts: number;
+  activeAlerts: number;
+  protectedValueLakhs: number;
+  protectedValueInr: number;
+  residualLossLakhs: number;
+  blackBoxLossLakhs: number;
+  residualPct: number;
+  savedPct: number;
+  alertSuppressionPct: number;
+}
+
+export interface UnitEconomicsResponse {
+  tiers: UnitEconomicsTier[];
+  alertFatigue: Array<{
+    method: string;
+    alertsPerMonth: number;
+    falseRateOrPrecision: string;
+    reductionNote?: string;
+  }>;
+  liveFleet?: UnitEconomicsLiveFleet;
+}
+
 /** Root structure of `replaySnapshots.json` for deterministic offline replay mode. */
 export interface ReplaySnapshotsData {
   kpis: {
@@ -269,6 +321,8 @@ export interface ReplaySnapshotsData {
     freezeTamperCount: number;
     modeledLossPreventedLabel: string;
     residualVsBlackBoxLabel: string;
+    residualPct?: number;
+    savedPct?: number;
   };
   shipments: ShipmentSummary[];
   preDispatch: Record<string, PreDispatchEvaluation>;
@@ -283,5 +337,50 @@ export interface ReplaySnapshotsData {
       falseRateOrPrecision: string;
       reductionNote?: string;
     }>;
+  };
+}
+
+/** Live geospatial overlay collections returned by GET /api/map/layers. */
+export interface MapLayersResponse {
+  gdpColdRooms: FeatureCollection<Point, GdpColdRoomProperties>;
+  blacklistedPotatoStores: FeatureCollection<
+    Point,
+    BlacklistedPotatoStoreProperties
+  >;
+  imdHazards: FeatureCollection<Polygon, ImdHazardProperties>;
+}
+
+/** Verified GDP transfer cold room returned by /api/shipments/{id}/rescue-nodes. */
+export interface RescueGdpNode {
+  node_id: string;
+  name: string;
+  district: string;
+  state: string;
+  corridor_id: CorridorId;
+  lat: number;
+  lon: number;
+  facility_type: string;
+  is_gdp_licensed: boolean;
+  compliance_status: string;
+  backup_dg_hours: number;
+  available_pcm_bricks: number;
+  hospital_target: string;
+  road_distance_km: number;
+  eta_hours: number;
+}
+
+/** Rescue hub evaluation & Rural Rescue Desert response for /rescue-nodes. */
+export interface ShipmentRescueNodesResponse {
+  verified_gdp_nodes: RescueGdpNode[];
+  excluded_agri_count: number;
+  rural_rescue_desert: boolean;
+  fallback_action: string;
+  insurance_evidence?: {
+    scheme: string;
+    trigger_type: string;
+    batch_id: string;
+    coordinates: [number, number];
+    radius_km: number;
+    captured_at_utc: string;
   };
 }

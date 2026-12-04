@@ -42,12 +42,14 @@ export function QaSignOffModal({
   const titleId = useId();
   const subtitleId = useId();
   const officerInputId = useId();
+  const licenseInputId = useId();
   const noteInputId = useId();
   const nameInputRef = useRef<HTMLInputElement>(null);
   const latestDossierRef = useRef(dossier);
   latestDossierRef.current = dossier;
 
   const [qaOfficerName, setQaOfficerName] = useState('');
+  const [qpLicenseId, setQpLicenseId] = useState('CDSCO-QP-LIVE');
   const [disposition, setDisposition] = useState<DispositionOption>(() =>
     resolveInitialDisposition(dossier),
   );
@@ -60,6 +62,7 @@ export function QaSignOffModal({
       return;
     }
     setQaOfficerName('');
+    setQpLicenseId('CDSCO-QP-LIVE');
     setDisposition(resolveInitialDisposition(latestDossierRef.current));
     setJustification('');
     setValidationError(null);
@@ -130,6 +133,7 @@ export function QaSignOffModal({
     try {
       await onSubmit({
         qaOfficerName: trimmedName,
+        qpLicenseId: qpLicenseId.trim() || undefined,
         disposition,
         justification: trimmedNote,
       });
@@ -226,6 +230,23 @@ export function QaSignOffModal({
               }}
               placeholder="e.g., Dr. Ananya Sen (Qualified Person)"
               className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-950 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor={licenseInputId}
+              className="block text-xs font-semibold uppercase tracking-wider text-slate-700"
+            >
+              CDSCO / EU Annex 16 QP License ID
+            </label>
+            <input
+              id={licenseInputId}
+              type="text"
+              value={qpLicenseId}
+              onChange={(event) => setQpLicenseId(event.target.value)}
+              placeholder="CDSCO-QP-LIVE"
+              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
             />
           </div>
 

@@ -81,6 +81,7 @@ batch_status = Table(
     Column("status", String(32), nullable=False),
     Column("release_lane", String(32), nullable=False),
     Column("lsfo_priority", String(32), nullable=False),
+    Column("active_scenario", String(32), nullable=False, default="reset"),
     Column("max_gap_minutes", Float, nullable=False, default=0.0),
     Column("latest_packet_timestamp", String(64), nullable=True),
     Column("updated_at", String(64), nullable=False),
@@ -125,6 +126,7 @@ batches_manifest = Table(
     Column("corridor_id", String(32), nullable=False, default="NH-16"),
     Column("origin", String(64), nullable=False, default="Kolkata"),
     Column("destination", String(64), nullable=False, default="Cuttack"),
+    Column("sensor_id", String(64), nullable=False, default="SENS-CORE-01"),
     Column("created_at", String(64), nullable=False),
 )
 
@@ -253,12 +255,16 @@ def _ensure_migrations(engine: Engine) -> None:
                 conn.execute(text("ALTER TABLE batch_status ADD COLUMN latest_packet_timestamp VARCHAR(64)"))
             if "max_gap_minutes" not in cols:
                 conn.execute(text("ALTER TABLE batch_status ADD COLUMN max_gap_minutes FLOAT NOT NULL DEFAULT 0.0"))
+            if "active_scenario" not in cols:
+                conn.execute(text("ALTER TABLE batch_status ADD COLUMN active_scenario VARCHAR(32) NOT NULL DEFAULT 'reset'"))
 
     if inspector.has_table("batches_manifest"):
         m_cols = {c["name"] for c in inspector.get_columns("batches_manifest")}
-        if "corridor_id" not in m_cols:
-            with engine.begin() as conn:
+        with engine.begin() as conn:
+            if "corridor_id" not in m_cols:
                 conn.execute(text("ALTER TABLE batches_manifest ADD COLUMN corridor_id VARCHAR(32) NOT NULL DEFAULT 'NH-16'"))
+            if "sensor_id" not in m_cols:
+                conn.execute(text("ALTER TABLE batches_manifest ADD COLUMN sensor_id VARCHAR(64) NOT NULL DEFAULT 'SENS-CORE-01'"))
 
     if inspector.has_table("alerts_log"):
         a_cols = {c["name"] for c in inspector.get_columns("alerts_log")}
@@ -370,6 +376,42 @@ def seed_sensors_registry(engine: Engine) -> None:
             )
             stmt = stmt.on_conflict_do_nothing(index_elements=["sensor_id"])
             conn.execute(stmt)
+
+
+def list_sensors_nabl(session: Session) -> list[dict[str, Any]]:
+    """List all registered IoT probes with real-time NABL validity (>= 48h headroom & <= 0.5C)."""
+    rows = session.execute(select(sensors_registry).order_by(sensors_registry.c.sensor_id)).mappings().all()
+    cutoff = datetime.now(timezone.utc) + timedelta(hours=48)
+    items: list[dict[str, Any]] = []
+    for r in rows:
+        exp_raw = str(r["nabl_expiry_utc"])
+        exp_dt = datetime.fromisoformat(exp_raw.replace("Z", "+00:00"))
+        if exp_dt.tzinfo is None:
+            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+        valid = exp_dt > cutoff and float(r["accuracy_c"]) <= 0.5
+        items.append(
+            {
+                "sensorId": r["sensor_id"],
+                "probeRole": r["probe_role"],
+                "batteryChemistry": r["battery_chemistry"],
+                "nablCertNumber": r["nabl_cert_number"],
+                "nablExpiryUtc": exp_raw,
+                "nablExpiry": exp_raw[:10],
+                "accuracyC": float(r["accuracy_c"]),
+                "nablValid": valid,
+            }
+        )
+    return items
+
+
+def get_sensor_nabl(session: Session, sensor_id: str | None) -> dict[str, Any] | None:
+    """Fetch a single sensor probe's NABL metadata by ID."""
+    if not sensor_id:
+        return None
+    for s in list_sensors_nabl(session):
+        if s["sensorId"] == sensor_id:
+            return s
+    return None
 
 
 def validate_sensors_nabl(session: Session, sensor_ids: list[str]) -> list[str]:
@@ -694,6 +736,38 @@ def get_batch_status(session: Session, batch_id: str) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
+def set_batch_scenario(session: Session, batch_id: str, scenario: str) -> None:
+    """Persist the active stress-simulator scenario identifier on batch_status."""
+    session.execute(
+        update(batch_status)
+        .where(batch_status.c.batch_id == batch_id)
+        .values(active_scenario=scenario)
+    )
+
+
+def escalate_batch_to_qa(session: Session, batch_id: str) -> dict[str, Any] | None:
+    """Escalate a shipment batch into EU Annex 16 MANDATORY_QUARANTINE_HOLD lane."""
+    bs = get_batch_status(session, batch_id)
+    if not bs:
+        return None
+    next_status = "WARNING" if bs["status"] == "SAFE" else bs["status"]
+    next_lane = (
+        "QUARANTINE_LOCKOUT"
+        if bs["release_lane"] == "QUARANTINE_LOCKOUT"
+        else "AUDIT_HOLD"
+    )
+    session.execute(
+        update(batch_status)
+        .where(batch_status.c.batch_id == batch_id)
+        .values(
+            status=next_status,
+            release_lane=next_lane,
+            updated_at=datetime.now(timezone.utc).isoformat(),
+        )
+    )
+    return get_batch_status(session, batch_id)
+
+
 def upsert_batch_status(session: Session, status_data: dict[str, Any]) -> dict[str, Any]:
     """Insert or update batch_status row portably on PostgreSQL and SQLite."""
     updated_at = status_data.get("updated_at") or datetime.now(timezone.utc).isoformat()
@@ -851,6 +925,7 @@ def register_batch_manifest(
     origin: str = "Kolkata",
     destination: str = "Cuttack",
     corridor_id: str = "NH-16",
+    sensor_id: str = "SENS-CORE-01",
 ) -> dict[str, Any]:
     """Register or update a pre-dispatch batch manifest."""
     created_at = datetime.now(timezone.utc).isoformat()
@@ -861,6 +936,7 @@ def register_batch_manifest(
         "corridor_id": corridor_id,
         "origin": origin,
         "destination": destination,
+        "sensor_id": sensor_id,
         "created_at": created_at,
     }
     dialect = session.bind.dialect.name if session.bind else "sqlite"
@@ -874,6 +950,7 @@ def register_batch_manifest(
             "corridor_id": stmt.excluded.corridor_id,
             "origin": stmt.excluded.origin,
             "destination": stmt.excluded.destination,
+            "sensor_id": stmt.excluded.sensor_id,
         },
     )
     session.execute(stmt)

@@ -215,7 +215,9 @@ export function QaAuditPage() {
       document.body.removeChild(anchor);
       download.revoke();
       showToast(
-        `ALCOA+ Audit PDF downloaded for ${selectedDossier.shipmentId}`,
+        download.auditSha256
+          ? `ALCOA+ Audit PDF downloaded for ${selectedDossier.shipmentId} • X-Audit-SHA256: ${download.auditSha256.slice(0, 16)}…`
+          : `ALCOA+ Audit PDF downloaded for ${selectedDossier.shipmentId}`,
         'emerald',
       );
     } catch {
@@ -593,6 +595,11 @@ export function QaAuditPage() {
                         <span className="font-bold">
                           {selectedDossier.signedBy}
                         </span>
+                        {selectedDossier.qpLicenseId ? (
+                          <span className="font-mono text-[11px] text-emerald-800">
+                            ({selectedDossier.qpLicenseId})
+                          </span>
+                        ) : null}
                       </span>
                       <span className="font-mono text-[11px] text-emerald-800">
                         {selectedDossier.disposition} •{' '}
